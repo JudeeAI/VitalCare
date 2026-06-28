@@ -1,0 +1,49 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body {
+  font-family: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+body {
+  @apply bg-paper text-ink antialiased dark:bg-paper-dark dark:text-slate-100;
+}
+
+/* Digital-readout numerals for vital signs — the signature monitor-channel look */
+.readout {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-feature-settings: "tnum";
+  letter-spacing: -0.02em;
+}
+
+/* Subtle animated trace line used behind stat cards, evoking a live monitor sweep */
+@keyframes sweep {
+  0% {
+    stroke-dashoffset: 240;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+.trace-line {
+  stroke-dasharray: 240;
+  animation: sweep 2.4s linear forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trace-line {
+    animation: none;
+  }
+}
+
+/* Visible keyboard focus ring throughout the app */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #0891b2;
+  outline-offset: 2px;
+}
