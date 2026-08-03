@@ -19,6 +19,8 @@ const vitalRoutes = require("./routes/vitalRoutes");
 const alertRoutes = require("./routes/alertRoutes");
 const dashboardRoutes = require("./routes/dashboardRoutes");
 const reportRoutes = require("./routes/reportRoutes");
+const medicationRoutes = require("./routes/medicationRoutes");
+const { runMissedDoseCheck } = require("./services/missedDoseService");
 
 validateEnv();
 connectDB();
@@ -55,6 +57,7 @@ app.use("/api/vitals", vitalRoutes);
 app.use("/api/alerts", alertRoutes);
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/reports", reportRoutes);
+app.use("/api/medications", medicationRoutes);
 
 // --- Error handling ---
 app.use(notFound);
@@ -66,4 +69,11 @@ initSocket(server, process.env.CLIENT_URL || "http://localhost:5173");
 const PORT = process.env.PORT || 5000;
 server.listen(PORT, () => {
   console.log(`VitalCare API running in ${process.env.NODE_ENV || "development"} mode on port ${PORT}`);
+
+  // Missed-dose scanner — ensure slots + flag overdue pending doses every 5 minutes
+  const MISSED_DOSE_INTERVAL_MS = 5 * 60 * 1000;
+  const runCheck = () =>
+    runMissedDoseCheck().catch((err) => console.error("Missed-dose check failed:", err.message));
+  setTimeout(runCheck, 15_000);
+  setInterval(runCheck, MISSED_DOSE_INTERVAL_MS);
 });

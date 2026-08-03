@@ -3,11 +3,14 @@ import { useParams } from "react-router-dom";
 import { patientService } from "../services/patientService";
 import { vitalService } from "../services/vitalService";
 import { alertService } from "../services/alertService";
+import { medicationService } from "../services/medicationService";
 import { useAuth } from "../context/AuthContext";
 import VitalForm from "../components/vitals/VitalForm";
 import VitalTrendChart from "../components/vitals/VitalTrendChart";
 import VitalTable from "../components/vitals/VitalTable";
 import AlertList from "../components/alerts/AlertList";
+import MedicationForm from "../components/medications/MedicationForm";
+import MedicationList from "../components/medications/MedicationList";
 import { formatDate } from "../utils/formatDate";
 import { toast } from "react-toastify";
 
@@ -17,17 +20,26 @@ export default function PatientProfile() {
   const [patient, setPatient] = useState(null);
   const [vitals, setVitals] = useState([]);
   const [alerts, setAlerts] = useState([]);
+  const [medications, setMedications] = useState([]);
+  const [doseLogs, setDoseLogs] = useState([]);
+  const [missedCount, setMissedCount] = useState(0);
   const [tab, setTab] = useState("overview");
+  const [loggingId, setLoggingId] = useState(null);
+  const [showMedForm, setShowMedForm] = useState(false);
 
   const load = async () => {
-    const [p, v, a] = await Promise.all([
+    const [p, v, a, meds] = await Promise.all([
       patientService.getById(id),
       vitalService.getByPatient(id),
       alertService.getAll({ patientId: id }),
+      medicationService.getByPatient(id),
     ]);
     setPatient(p);
     setVitals(v);
     setAlerts(a);
+    setMedications(meds.medications || []);
+    setDoseLogs(meds.doseLogs || []);
+    setMissedCount(meds.missedCount || 0);
   };
 
   useEffect(() => {
@@ -41,10 +53,43 @@ export default function PatientProfile() {
     return data;
   };
 
+  const handleAddMedication = async (payload) => {
+    await medicationService.create(payload);
+    toast.success("Medication added");
+    setShowMedForm(false);
+    await load();
+  };
+
+  const handleLogDose = async (medicationId, payload, lockKey) => {
+    setLoggingId(lockKey || payload.doseLogId || medicationId);
+    try {
+      await medicationService.logDose(medicationId, payload);
+      toast.success(payload.status === "given" ? "Dose recorded as given" : `Dose marked ${payload.status}`);
+      await load();
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Could not log dose");
+    } finally {
+      setLoggingId(null);
+    }
+  };
+
+  const handleMedStatus = async (medicationId, status) => {
+    try {
+      await medicationService.update(medicationId, { status });
+      toast.success(`Medication ${status}`);
+      await load();
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Update failed");
+    }
+  };
+
   const canRecord = ["nurse", "student_nurse", "admin"].includes(user?.role);
+  const canPrescribe = ["nurse", "admin"].includes(user?.role);
   const latest = vitals[vitals.length - 1];
 
   if (!patient) return <p className="text-sm text-slate-400">Loading patient…</p>;
+
+  const tabs = ["overview", "medications", "trends", "history", "alerts"];
 
   return (
     <div className="space-y-5">
@@ -58,17 +103,24 @@ export default function PatientProfile() {
             </p>
             <p className="text-sm text-slate-500 mt-1">Diagnosis: {patient.diagnosis || "—"}</p>
           </div>
-          <span
-            className={`px-2.5 py-1 rounded-sm text-xs font-medium ${
-              patient.status === "critical"
-                ? "bg-rose-50 text-rose-700"
-                : patient.status === "discharged"
-                ? "bg-slate-100 text-slate-500"
-                : "bg-emerald-50 text-emerald-700"
-            }`}
-          >
-            {patient.status}
-          </span>
+          <div className="flex items-center gap-2">
+            {missedCount > 0 && (
+              <span className="px-2.5 py-1 rounded-sm text-xs font-medium bg-rose-50 text-rose-700">
+                {missedCount} missed dose{missedCount === 1 ? "" : "s"}
+              </span>
+            )}
+            <span
+              className={`px-2.5 py-1 rounded-sm text-xs font-medium ${
+                patient.status === "critical"
+                  ? "bg-rose-50 text-rose-700"
+                  : patient.status === "discharged"
+                  ? "bg-slate-100 text-slate-500"
+                  : "bg-emerald-50 text-emerald-700"
+              }`}
+            >
+              {patient.status}
+            </span>
+          </div>
         </div>
 
         {latest && (
@@ -82,16 +134,19 @@ export default function PatientProfile() {
         )}
       </div>
 
-      <div className="flex gap-1 border-b border-slate-200 dark:border-ink-line">
-        {["overview", "trends", "history", "alerts"].map((t) => (
+      <div className="flex gap-1 border-b border-slate-200 dark:border-ink-line overflow-x-auto">
+        {tabs.map((t) => (
           <button
             key={t}
             onClick={() => setTab(t)}
-            className={`px-3 py-2 text-sm font-medium capitalize border-b-2 -mb-px ${
+            className={`px-3 py-2 text-sm font-medium capitalize border-b-2 -mb-px whitespace-nowrap ${
               tab === t ? "border-trace-spo2 text-ink dark:text-white" : "border-transparent text-slate-400"
             }`}
           >
             {t}
+            {t === "medications" && missedCount > 0 && (
+              <span className="ml-1.5 text-[10px] font-mono text-rose-600">{missedCount}</span>
+            )}
           </button>
         ))}
       </div>
@@ -110,6 +165,53 @@ export default function PatientProfile() {
             <p className="text-sm text-slate-500">Phone: {patient.phoneNumber || "—"}</p>
             <p className="text-sm text-slate-500">Emergency contact: {patient.emergencyContact || "—"}</p>
           </div>
+          <div className="bg-white dark:bg-ink-soft rounded-sm shadow-card border border-slate-200 dark:border-ink-line p-5">
+            <h3 className="text-sm font-semibold text-ink dark:text-white mb-2">Medications</h3>
+            <p className="text-sm text-slate-500">
+              {medications.filter((m) => m.status === "active").length} active on chart
+            </p>
+            {missedCount > 0 && (
+              <p className="text-sm text-rose-600 mt-1">{missedCount} missed dose(s) — review the Medications tab</p>
+            )}
+            <button
+              type="button"
+              onClick={() => setTab("medications")}
+              className="mt-3 text-sm font-medium text-trace-spo2 hover:underline"
+            >
+              Open medication chart
+            </button>
+          </div>
+        </div>
+      )}
+
+      {tab === "medications" && (
+        <div className="space-y-4">
+          {canPrescribe && (
+            <div className="bg-white dark:bg-ink-soft rounded-sm shadow-card border border-slate-200 dark:border-ink-line p-5">
+              <div className="flex items-center justify-between gap-3 mb-4">
+                <h3 className="text-sm font-semibold text-ink dark:text-white">Add medication</h3>
+                <button
+                  type="button"
+                  onClick={() => setShowMedForm((v) => !v)}
+                  className="text-xs font-medium text-trace-spo2 hover:underline"
+                >
+                  {showMedForm ? "Hide form" : "Show form"}
+                </button>
+              </div>
+              {showMedForm && <MedicationForm patientId={id} onSaved={handleAddMedication} />}
+            </div>
+          )}
+
+          <MedicationList
+            medications={medications}
+            doseLogs={doseLogs}
+            missedCount={missedCount}
+            canPrescribe={canPrescribe}
+            canAdminister={canRecord}
+            onLogDose={handleLogDose}
+            onUpdateStatus={handleMedStatus}
+            loggingId={loggingId}
+          />
         </div>
       )}
 

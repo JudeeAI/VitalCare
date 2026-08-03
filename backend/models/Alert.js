@@ -4,7 +4,9 @@ const alertSchema = new mongoose.Schema(
   {
     patientId: { type: mongoose.Schema.Types.ObjectId, ref: "Patient", required: true },
     vitalId: { type: mongoose.Schema.Types.ObjectId, ref: "Vital" },
-    alertType: { type: String, required: true }, // e.g. "Hypertension", "Tachycardia"
+    medicationId: { type: mongoose.Schema.Types.ObjectId, ref: "Medication" },
+    doseLogId: { type: mongoose.Schema.Types.ObjectId, ref: "DoseLog" },
+    alertType: { type: String, required: true }, // e.g. "Hypertension", "Missed Dose"
     severity: {
       type: String,
       enum: ["normal", "warning", "critical"],
