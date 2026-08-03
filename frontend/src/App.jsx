@@ -9,6 +9,7 @@ import { SocketProvider } from "./context/SocketContext";
 import AppLayout from "./components/layout/AppLayout";
 import ProtectedRoute from "./components/layout/ProtectedRoute";
 
+import Landing from "./pages/Landing";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Dashboard from "./pages/Dashboard";
@@ -26,6 +27,7 @@ export default function App() {
         <SocketProvider>
           <BrowserRouter>
             <Routes>
+              <Route path="/" element={<Landing />} />
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
 
@@ -36,7 +38,7 @@ export default function App() {
                   </ProtectedRoute>
                 }
               >
-                <Route path="/" element={<Dashboard />} />
+                <Route path="/dashboard" element={<Dashboard />} />
                 <Route path="/patients" element={<Patients />} />
                 <Route path="/patients/:id" element={<PatientProfile />} />
                 <Route path="/vitals" element={<Vitals />} />
@@ -57,7 +59,7 @@ export default function App() {
 // Maps the current route to a Topbar title without prop-drilling through routes
 function AppLayoutWithTitle() {
   const titles = {
-    "/": "Dashboard",
+    "/dashboard": "Dashboard",
     "/patients": "Patients",
     "/vitals": "Vitals",
     "/alerts": "Alert Center",

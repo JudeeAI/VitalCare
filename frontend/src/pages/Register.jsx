@@ -16,7 +16,7 @@ export default function Register() {
     setSubmitting(true);
     try {
       await register(form);
-      navigate("/");
+      navigate("/dashboard");
     } catch (err) {
       toast.error(err.response?.data?.message || "Registration failed");
     } finally {
@@ -29,7 +29,9 @@ export default function Register() {
       <div className="w-full max-w-sm">
         <div className="mb-8 flex items-center gap-2">
           <span className="w-2.5 h-2.5 rounded-full bg-trace-pulse" />
-          <span className="font-mono text-sm tracking-wide text-ink">VitalCare</span>
+          <Link to="/" className="font-mono text-sm tracking-wide text-ink hover:text-trace-spo2">
+            VitalCare
+          </Link>
         </div>
 
         <h2 className="text-xl font-semibold text-ink mb-1">Create your account</h2>

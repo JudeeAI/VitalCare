@@ -36,7 +36,7 @@ export default function Topbar({ title }) {
         <button
           onClick={async () => {
             await logout();
-            navigate("/login");
+            navigate("/");
           }}
           className="text-sm font-medium text-slate-500 hover:text-rose-600"
         >

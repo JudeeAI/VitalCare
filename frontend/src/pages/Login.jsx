@@ -15,7 +15,7 @@ export default function Login() {
     setSubmitting(true);
     try {
       await login(email, password);
-      navigate("/");
+      navigate("/dashboard");
     } catch (err) {
       toast.error(err.response?.data?.message || "Login failed. Check your credentials.");
     } finally {
@@ -29,7 +29,9 @@ export default function Login() {
       <div className="hidden lg:flex flex-1 flex-col justify-between p-10 text-slate-300">
         <div className="flex items-center gap-2">
           <span className="w-2.5 h-2.5 rounded-full bg-trace-pulse animate-pulse" />
-          <span className="font-mono text-sm tracking-wide text-white">VitalCare</span>
+          <Link to="/" className="font-mono text-sm tracking-wide text-white hover:text-slate-200">
+            VitalCare
+          </Link>
         </div>
 
         <div>

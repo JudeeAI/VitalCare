@@ -32,8 +32,48 @@ body {
   animation: sweep 2.4s linear forwards;
 }
 
+@keyframes landing-sweep {
+  0% {
+    stroke-dashoffset: 1200;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.landing-sweep {
+  stroke-dasharray: 1200;
+  animation: landing-sweep 3.2s ease-out forwards;
+}
+
+@keyframes landing-fade {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.landing-fade-in {
+  animation: landing-fade 0.7s ease-out both;
+}
+
+.landing-fade-in-delay {
+  animation: landing-fade 0.7s ease-out 0.2s both;
+}
+
+.landing-monitor-glow {
+  box-shadow: 0 0 0 1px rgba(35, 48, 74, 0.8), 0 24px 60px -20px rgba(8, 145, 178, 0.25);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .trace-line {
+  .trace-line,
+  .landing-sweep,
+  .landing-fade-in,
+  .landing-fade-in-delay {
     animation: none;
   }
 }

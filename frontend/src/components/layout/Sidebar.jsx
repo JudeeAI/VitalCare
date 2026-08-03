@@ -2,7 +2,7 @@ import { NavLink } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 
 const navItems = [
-  { to: "/", label: "Dashboard", icon: GridIcon },
+  { to: "/dashboard", label: "Dashboard", icon: GridIcon },
   { to: "/patients", label: "Patients", icon: UsersIcon },
   { to: "/vitals", label: "Vitals", icon: PulseIcon },
   { to: "/alerts", label: "Alerts", icon: BellIcon },
@@ -24,7 +24,7 @@ export default function Sidebar() {
           <NavLink
             key={to}
             to={to}
-            end={to === "/"}
+            end={to === "/dashboard"}
             className={({ isActive }) =>
               `flex items-center gap-3 px-3 py-2 rounded-sm text-sm transition-colors ${
                 isActive
