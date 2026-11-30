@@ -1,45 +1,26 @@
 # VitalCare — Security Best Practices
 
-This is a student/portfolio-grade implementation. Before handling **real patient
-data**, the items below should be addressed — they go beyond what's wired up
-in this build.
+This is an educational / clinical-prototype implementation. Before handling
+**real patient data**, review both the controls already implemented and the
+additional compliance requirements below.
 
-## Already in place
-- Passwords hashed with bcrypt (never stored or logged in plaintext).
-- JWT auth with expiry; tokens carried via Bearer header and a backup `httpOnly` cookie.
-- RBAC middleware (`admin` / `nurse` / `student_nurse`) on every write route.
-- `helmet()` for sensible HTTP security headers.
-- `express-rate-limit` on auth routes to slow brute-force attempts.
-- `express-mongo-sanitize` to strip Mongo operator injection attempts from input.
+## Controls implemented in this repository
+- Passwords hashed with `bcryptjs` (`select: false` on schema, never logged).
+- JWT authentication on both REST routes (`protect` middleware) and Socket.IO WebSocket handshakes (`initSocket` middleware).
+- Role-based access control (`admin` / `nurse` / `student_nurse`) enforced server-side on all write/delete endpoints.
+- Explicit field allowlists on Patient, Vital, Alert, and Medication create/update controllers to prevent mass-assignment tampering.
+- `express-validator` input and physiological range validation across auth, patient, vital, alert, and medication routes.
+- Spreadsheet formula-injection neutralization (`=`, `+`, `-`, `@`, tab, CR) on CSV exports and filename sanitization on `Content-Disposition` PDF headers.
+- `helmet()` HTTP security headers, `express.json({ limit: "100kb" })`, `app.set("trust proxy", 1)`, and `express-rate-limit` on credential/reset endpoints.
+- `express-mongo-sanitize` to strip Mongo operator injection attempts.
 - Centralized error handler that hides stack traces in production.
-- Password reset flow doesn't reveal whether an email is registered.
+- Password reset flow hashes reset tokens with SHA-256 at rest and responds identically whether or not an email is registered.
 
 ## Needed before any real clinical deployment
-1. **Admin provisioning** — the public `/register` endpoint deliberately blocks
-   self-registration as `admin`. In production, admin accounts should be
-   created by an existing admin through a separate protected endpoint, or
-   seeded directly in the database — never exposed publicly.
-2. **Encryption at rest** — enable MongoDB Atlas's encryption-at-rest (on by
-   default on Atlas) and restrict network access to known IPs rather than `0.0.0.0/0`.
-3. **Audit logging** — log who viewed/edited/deleted which patient record and
-   when. This is a hard requirement for most healthcare compliance regimes
-   (e.g. HIPAA in the US, NDPR in Nigeria) and isn't implemented here.
-4. **Field-level access control** — right now any authenticated role can read
-   any patient. Consider scoping nurses/student nurses to their assigned
-   ward or patient list.
-5. **Transport security** — always run behind HTTPS in production (Vercel/Render
-   do this by default) and consider HSTS.
-6. **Secrets management** — never commit `.env`; rotate `JWT_SECRET` and SMTP
-   credentials periodically; use your host's secret manager rather than plain
-   environment variables where available.
-7. **Input validation coverage** — `express-validator` is wired up for auth
-   routes only in this build; extend validation chains to the patient and
-   vitals routes before production use.
-8. **Backups & retention** — configure automated Atlas backups and a data
-   retention/deletion policy.
-9. **Penetration testing / dependency scanning** — run `npm audit` regularly
-   and consider a third-party security review before going live with real
-   patient data.
-
-This list isn't exhaustive — treat it as a starting checklist, not a
-certification that the system is compliant or production-ready.
+1. **Admin provisioning & MFA** — public `/register` blocks self-registration as `admin`. Provision admins via protected internal tooling and require multi-factor authentication for clinical staff.
+2. **Encryption at rest & network allowlisting** — enable MongoDB Atlas encryption at rest and restrict network access to static egress IPs rather than `0.0.0.0/0`.
+3. **Immutable audit logging** — log every read, creation, modification, export, and deletion of patient data (required for HIPAA, NDPR, GDPR).
+4. **Ward / patient-list scoping** — scope nurses and student nurses to their assigned wards rather than all patients hospital-wide.
+5. **Short-lived access tokens + refresh token rotation** — shorten JWT lifetimes from `7d` to `15m` paired with revocable refresh tokens, or store tokens strictly in same-site `httpOnly` cookies behind a reverse proxy on a single domain.
+6. **Secrets management & rotation** — manage `JWT_SECRET` and `SMTP_*` credentials in your cloud provider's secret manager and rotate them periodically.
+7. **Automated backups, retention & penetration testing** — configure point-in-time database backups, run `npm audit` in CI, and complete a clinical safety & security review prior to production use.

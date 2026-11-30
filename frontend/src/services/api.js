@@ -1,7 +1,7 @@
 import axios from "axios";
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || "http://localhost:5000/api",
+  baseURL: import.meta.env.VITE_API_URL || "/api",
   withCredentials: true,
 });
 
@@ -18,10 +18,22 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    const reqUrl = error.config?.url || "";
+    const isAuthAttempt =
+      reqUrl.includes("/auth/login") ||
+      reqUrl.includes("/auth/register") ||
+      reqUrl.includes("/auth/reset-password");
+
+    if (error.response?.status === 401 && !isAuthAttempt) {
       localStorage.removeItem("vc_token");
       localStorage.removeItem("vc_user");
-      if (!window.location.pathname.startsWith("/login")) {
+      const publicPaths = ["/", "/login", "/register", "/forgot-password", "/reset-password"];
+      const onPublicPath = publicPaths.some(
+        (p) =>
+          window.location.pathname === p ||
+          (p !== "/" && window.location.pathname.startsWith(`${p}/`))
+      );
+      if (!onPublicPath) {
         window.location.href = "/login";
       }
     }

@@ -3,15 +3,21 @@ import { authService } from "../services/authService";
 
 const AuthContext = createContext(null);
 
-export function AuthProvider({ children }) {
-  const [user, setUser] = useState(() => {
+function readStoredUser() {
+  try {
     const stored = localStorage.getItem("vc_user");
     return stored ? JSON.parse(stored) : null;
-  });
+  } catch {
+    localStorage.removeItem("vc_user");
+    return null;
+  }
+}
+
+export function AuthProvider({ children }) {
+  const [user, setUser] = useState(readStoredUser);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // Re-hydrate user profile on app load if a token exists
     const token = localStorage.getItem("vc_token");
     if (!token) {
       setLoading(false);
@@ -19,11 +25,16 @@ export function AuthProvider({ children }) {
     }
     authService
       .getProfile()
-      .then((profile) => setUser(profile))
-      .catch(() => {
-        localStorage.removeItem("vc_token");
-        localStorage.removeItem("vc_user");
-        setUser(null);
+      .then((profile) => {
+        localStorage.setItem("vc_user", JSON.stringify(profile));
+        setUser(profile);
+      })
+      .catch((err) => {
+        if (err.response?.status === 401) {
+          localStorage.removeItem("vc_token");
+          localStorage.removeItem("vc_user");
+          setUser(null);
+        }
       })
       .finally(() => setLoading(false));
   }, []);
@@ -47,6 +58,8 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     try {
       await authService.logout();
+    } catch {
+      // Ignore network errors on logout and always clear local state
     } finally {
       localStorage.removeItem("vc_token");
       localStorage.removeItem("vc_user");

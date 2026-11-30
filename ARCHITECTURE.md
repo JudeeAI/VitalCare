@@ -4,97 +4,109 @@
 
 ```
 ┌─────────────────┐      HTTPS/REST       ┌──────────────────┐      Mongoose      ┌─────────────┐
-│   React Client    │ <───────────────────> │  Express API      │ <────────────────> │  MongoDB     │
-│   (Vercel)         │     + Socket.IO       │  (Render)          │                     │  Atlas       │
-└─────────────────┘                       └──────────────────┘                     └─────────────┘
+│   React Client  │ <───────────────────> │  Express API     │ <────────────────> │  MongoDB    │
+│   (Vercel)      │     + Socket.IO       │  (Render)        │                    │  Atlas      │
+└─────────────────┘                       └──────────────────┘                    └─────────────┘
         │                                          │
-        │  JWT in httpOnly cookie / Bearer header  │
+        │  JWT Bearer header + httpOnly cookie     │
         └──────────────────────────────────────────┘
 ```
 
-- **Frontend**: React SPA, Context API for auth/theme state, Axios instance with interceptors, Recharts for trend visualization, Socket.IO client for live alerts.
-- **Backend**: Express REST API, layered as Routes → Controllers → Services → Models. JWT auth + RBAC middleware gates every protected route. An **Alert Engine service** runs synchronously after every vital-sign write to classify severity and emit Socket.IO events.
-- **Database**: MongoDB Atlas, 4 core collections (Users, Patients, Vitals, Alerts), referenced via ObjectId.
+- **Frontend**: React 18 + Vite SPA, Context API for auth/theme/socket state, Axios instance with interceptors (and Blob downloads for authenticated PDF/CSV exports), Recharts for trend visualization, Socket.IO client with JWT handshake authentication for live alerts and ward updates.
+- **Backend**: Express REST API (`app.js` + `server.js`), layered as Routes → Validation → Controllers → Services → Models. JWT auth + RBAC middleware gates every protected route. Synchronous **Alert Engine** + **NEWS2-style EWS** services evaluate every vital write/update, and a background **Missed-Dose Scanner** checks active medication schedules every 5 minutes.
+- **Database**: MongoDB, 6 collections (`Users`, `Patients`, `Vitals`, `Alerts`, `Medications`, `DoseLogs`), referenced via `ObjectId` with cascading cleanup on patient deletion.
 
 ## 2. Folder Structure
 
 ```
-vitalcare/
+VitalCare/
+├── .github/
+│   └── workflows/
+│       └── ci.yml                 # Automated backend/frontend tests + Vite build
 ├── backend/
 │   ├── config/
-│   │   ├── db.js                 # Mongoose connection
-│   │   └── env.js                # centralized env var loader/validator
+│   │   ├── db.js                  # Mongoose connection
+│   │   └── env.js                 # Centralized env var validator
 │   ├── controllers/
 │   │   ├── authController.js
 │   │   ├── patientController.js
 │   │   ├── vitalController.js
+│   │   ├── medicationController.js
 │   │   ├── alertController.js
-│   │   └── dashboardController.js
+│   │   ├── dashboardController.js
+│   │   └── reportController.js
 │   ├── middleware/
-│   │   ├── authMiddleware.js      # verifies JWT
-│   │   ├── roleMiddleware.js      # RBAC guard
-│   │   ├── errorMiddleware.js     # centralized error handler
-│   │   └── validateMiddleware.js  # request validation (express-validator)
+│   │   ├── authMiddleware.js      # Verifies JWT (Bearer or cookie)
+│   │   ├── roleMiddleware.js      # RBAC guard (admin / nurse / student_nurse)
+│   │   ├── errorMiddleware.js     # Centralized error handler
+│   │   └── validateMiddleware.js  # Request validation (express-validator)
 │   ├── models/
 │   │   ├── User.js
 │   │   ├── Patient.js
 │   │   ├── Vital.js
+│   │   ├── Medication.js
+│   │   ├── DoseLog.js
 │   │   └── Alert.js
 │   ├── routes/
 │   │   ├── authRoutes.js
 │   │   ├── patientRoutes.js
 │   │   ├── vitalRoutes.js
+│   │   ├── medicationRoutes.js
 │   │   ├── alertRoutes.js
-│   │   └── dashboardRoutes.js
+│   │   ├── dashboardRoutes.js
+│   │   └── reportRoutes.js
+│   ├── scripts/
+│   │   └── seed.js                # Demo accounts + sample clinical records
 │   ├── services/
-│   │   ├── alertEngine.js         # threshold logic + severity classification
-│   │   ├── ewsService.js          # Early Warning Score calculator
-│   │   ├── reportService.js       # PDF/CSV generation
-│   │   └── socketService.js       # Socket.IO emitters
+│   │   ├── alertEngine.js         # Threshold logic + severity classification
+│   │   ├── ewsService.js          # Early Warning Score + clinical insight generator
+│   │   ├── missedDoseService.js   # Timezone-aware eMAR slot scheduler + overdue detector
+│   │   ├── patientStatusService.js# Syncs patient active/critical status with open alerts
+│   │   ├── emailService.js        # Nodemailer alerts & password reset emails
+│   │   ├── reportService.js       # PDFKit reports & formula-safe CSV exports
+│   │   └── socketService.js       # JWT-authenticated Socket.IO server & emitters
+│   ├── tests/
+│   │   ├── apiValidation.test.js
+│   │   ├── clinicalEngine.test.js
+│   │   └── servicesAndSecurity.test.js
 │   ├── utils/
 │   │   ├── generateToken.js
-│   │   ├── asyncHandler.js
 │   │   └── apiResponse.js
 │   ├── .env.example
-│   ├── server.js
+│   ├── app.js                     # Express app factory (testable without opening ports)
+│   ├── server.js                  # HTTP + Socket.IO entrypoint & background interval
 │   └── package.json
 │
 ├── frontend/
 │   ├── src/
 │   │   ├── components/
-│   │   │   ├── layout/ (Sidebar, Topbar, ProtectedRoute)
-│   │   │   ├── patients/ (PatientCard, PatientForm, PatientTable)
+│   │   │   ├── layout/ (AppLayout, Sidebar, Topbar, ProtectedRoute)
+│   │   │   ├── patients/ (PatientForm, PatientTable)
 │   │   │   ├── vitals/ (VitalForm, VitalTable, VitalTrendChart)
-│   │   │   ├── alerts/ (AlertList, AlertBadge, AlertCenter)
+│   │   │   ├── medications/ (MedicationForm, MedicationList)
+│   │   │   ├── alerts/ (AlertList)
 │   │   │   └── dashboard/ (StatCard, RecentList)
 │   │   ├── pages/
-│   │   │   ├── Login.jsx / Register.jsx
+│   │   │   ├── Landing.jsx
+│   │   │   ├── Login.jsx / Register.jsx / ForgotPassword.jsx / ResetPassword.jsx
 │   │   │   ├── Dashboard.jsx
 │   │   │   ├── Patients.jsx / PatientProfile.jsx
 │   │   │   ├── Vitals.jsx
 │   │   │   ├── Alerts.jsx
-│   │   │   └── Reports.jsx
+│   │   │   ├── Reports.jsx
+│   │   │   └── NotFound.jsx
 │   │   ├── context/ (AuthContext.jsx, ThemeContext.jsx, SocketContext.jsx)
-│   │   ├── services/ (api.js, authService.js, patientService.js, vitalService.js)
-│   │   ├── utils/ (formatDate.js, severityColors.js)
+│   │   ├── services/ (api.js, authService.js, patientService.js, vitalService.js, medicationService.js, alertService.js, dashboardService.js, reportService.js)
+│   │   ├── utils/ (formatDate.js, severityColors.js, utils.test.js)
 │   │   ├── App.jsx
 │   │   └── main.jsx
+│   ├── .env.example
 │   ├── tailwind.config.js
+│   ├── vite.config.js
 │   └── package.json
 │
-└── ARCHITECTURE.md
+├── ARCHITECTURE.md
+├── DEPLOYMENT.md
+├── README.md
+└── SECURITY.md
 ```
-
-## 3. Build Order (module by module)
-1. Architecture + folder structure ✅ (this file)
-2. Database models & schemas
-3. Auth module (register/login/JWT/RBAC)
-4. Patient management module
-5. Vitals module + Alert Engine + EWS
-6. Dashboard aggregation APIs
-7. Frontend scaffold (routing, auth context, protected routes)
-8. Charts & patient profile UI
-9. Reporting (PDF/CSV)
-10. Real-time (Socket.IO) + deployment guide
-
-This document and the backend (steps 2–6) are delivered now. Say "continue" and I'll build the frontend (7–8) and reporting/real-time (9–10) next — each is sizable enough to warrant its own pass.

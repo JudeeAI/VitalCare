@@ -3,7 +3,7 @@ import api from "./api";
 export const vitalService = {
   async getAll(params = {}) {
     const { data } = await api.get("/vitals", { params });
-    return data.data.vitals;
+    return data.data; // { vitals, pagination }
   },
   async getByPatient(patientId) {
     const { data } = await api.get(`/vitals/${patientId}`);

@@ -7,14 +7,26 @@ const vitalSchema = new mongoose.Schema(
       ref: "Patient",
       required: true,
     },
-    systolicBP: { type: Number, required: true },
-    diastolicBP: { type: Number, required: true },
-    pulse: { type: Number, required: true },
-    temperature: { type: Number, required: true }, // Celsius
-    respiratoryRate: { type: Number, required: true },
-    oxygenSaturation: { type: Number, required: true }, // SpO2 %
-    remarks: { type: String, trim: true },
-    ewsScore: { type: Number, default: 0 },
+    systolicBP: { type: Number, required: true, min: 30, max: 300 },
+    diastolicBP: {
+      type: Number,
+      required: true,
+      min: 15,
+      max: 200,
+      validate: {
+        validator(value) {
+          const sys = this.get ? this.get("systolicBP") : this.systolicBP;
+          return typeof sys !== "number" || value < sys;
+        },
+        message: "Diastolic blood pressure must be lower than systolic blood pressure",
+      },
+    },
+    pulse: { type: Number, required: true, min: 15, max: 260 },
+    temperature: { type: Number, required: true, min: 25, max: 45 }, // Celsius
+    respiratoryRate: { type: Number, required: true, min: 2, max: 80 },
+    oxygenSaturation: { type: Number, required: true, min: 40, max: 100 }, // SpO2 %
+    remarks: { type: String, trim: true, maxlength: 1000 },
+    ewsScore: { type: Number, default: 0, min: 0 },
     ewsRisk: {
       type: String,
       enum: ["low", "medium", "high"],

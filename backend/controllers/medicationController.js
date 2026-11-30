@@ -2,6 +2,7 @@ const asyncHandler = require("express-async-handler");
 const Medication = require("../models/Medication");
 const DoseLog = require("../models/DoseLog");
 const Patient = require("../models/Patient");
+const Alert = require("../models/Alert");
 const apiResponse = require("../utils/apiResponse");
 const {
   resolveScheduleTimes,
@@ -9,7 +10,21 @@ const {
   runMissedDoseCheck,
   GRACE_MINUTES,
 } = require("../services/missedDoseService");
+const { syncPatientCriticalStatus } = require("../services/patientStatusService");
 const { emitDashboardUpdate } = require("../services/socketService");
+
+const ALLOWED_MEDICATION_UPDATE_FIELDS = [
+  "drugName",
+  "dose",
+  "frequency",
+  "route",
+  "prescribedBy",
+  "scheduleTimes",
+  "startDate",
+  "endDate",
+  "instructions",
+  "status",
+];
 
 // @desc    Prescribe / add a medication for a patient
 // @route   POST /api/medications
@@ -20,11 +35,21 @@ const createMedication = asyncHandler(async (req, res) => {
     res.status(404);
     throw new Error("Patient not found");
   }
+  if (patient.status === "discharged") {
+    res.status(400);
+    throw new Error("Cannot prescribe medications for a discharged patient");
+  }
 
-  const scheduleTimes = resolveScheduleTimes(req.body.frequency, req.body.scheduleTimes);
+  let scheduleTimes;
+  try {
+    scheduleTimes = resolveScheduleTimes(req.body.frequency, req.body.scheduleTimes);
+  } catch (err) {
+    res.status(400);
+    throw err;
+  }
 
   const medication = await Medication.create({
-    patientId: req.body.patientId,
+    patientId: patient._id,
     drugName: req.body.drugName,
     dose: req.body.dose,
     frequency: req.body.frequency,
@@ -49,14 +74,17 @@ const createMedication = asyncHandler(async (req, res) => {
 // @access  All authenticated roles
 const getMedications = asyncHandler(async (req, res) => {
   const { patientId, status, page = 1, limit = 50 } = req.query;
+  const safePage = Math.max(1, Number(page) || 1);
+  const safeLimit = Math.min(200, Math.max(1, Number(limit) || 50));
+
   const query = {};
   if (patientId) query.patientId = patientId;
   if (status) query.status = status;
 
   const medications = await Medication.find(query)
     .sort({ createdAt: -1 })
-    .skip((Number(page) - 1) * Number(limit))
-    .limit(Number(limit))
+    .skip((safePage - 1) * safeLimit)
+    .limit(safeLimit)
     .populate("createdBy", "name role");
 
   apiResponse(res, 200, true, "Medications fetched", { medications });
@@ -124,9 +152,10 @@ const getMedicationById = asyncHandler(async (req, res) => {
 // @route   PUT /api/medications/:id
 // @access  Nurse, Admin
 const updateMedication = asyncHandler(async (req, res) => {
-  const updates = { ...req.body };
-  delete updates.patientId;
-  delete updates.createdBy;
+  const updates = {};
+  for (const key of ALLOWED_MEDICATION_UPDATE_FIELDS) {
+    if (req.body[key] !== undefined) updates[key] = req.body[key];
+  }
 
   if (updates.frequency || updates.scheduleTimes) {
     const existing = await Medication.findById(req.params.id);
@@ -134,10 +163,15 @@ const updateMedication = asyncHandler(async (req, res) => {
       res.status(404);
       throw new Error("Medication not found");
     }
-    updates.scheduleTimes = resolveScheduleTimes(
-      updates.frequency || existing.frequency,
-      updates.scheduleTimes || existing.scheduleTimes
-    );
+    try {
+      updates.scheduleTimes = resolveScheduleTimes(
+        updates.frequency || existing.frequency,
+        updates.scheduleTimes || existing.scheduleTimes
+      );
+    } catch (err) {
+      res.status(400);
+      throw err;
+    }
   }
 
   const medication = await Medication.findByIdAndUpdate(req.params.id, updates, {
@@ -151,12 +185,19 @@ const updateMedication = asyncHandler(async (req, res) => {
 
   if (medication.status === "active") {
     await ensurePendingDoses(medication);
+  } else {
+    // Hold future pending slots when medication is held, completed, or discontinued
+    await DoseLog.updateMany(
+      { medicationId: medication._id, status: "pending" },
+      { $set: { status: "held" } }
+    );
   }
 
+  emitDashboardUpdate({ type: "medication_updated", patientId: medication.patientId });
   apiResponse(res, 200, true, "Medication updated", { medication });
 });
 
-// @desc    Delete a medication (and its dose logs)
+// @desc    Delete a medication (and its dose logs + linked alerts)
 // @route   DELETE /api/medications/:id
 // @access  Admin only
 const deleteMedication = asyncHandler(async (req, res) => {
@@ -165,11 +206,17 @@ const deleteMedication = asyncHandler(async (req, res) => {
     res.status(404);
     throw new Error("Medication not found");
   }
-  await DoseLog.deleteMany({ medicationId: medication._id });
+  await Promise.all([
+    DoseLog.deleteMany({ medicationId: medication._id }),
+    Alert.deleteMany({ medicationId: medication._id }),
+  ]);
+  await syncPatientCriticalStatus(medication.patientId);
+  emitDashboardUpdate({ type: "medication_deleted", patientId: medication.patientId });
+
   apiResponse(res, 200, true, "Medication deleted");
 });
 
-// @desc    Log a dose as given / refused / held (or create an ad-hoc given dose)
+// @desc    Log a dose as given / refused / held (including late administration of a missed dose)
 // @route   POST /api/medications/:id/doses
 // @access  Nurse, Student Nurse, Admin
 const logDose = asyncHandler(async (req, res) => {
@@ -216,6 +263,20 @@ const logDose = asyncHandler(async (req, res) => {
   dose.recordedBy = req.user._id;
   await dose.save();
 
+  // If this dose previously triggered an open/acknowledged Missed Dose alert and has now been
+  // addressed (given / refused / held), resolve the linked alert and reconcile patient status.
+  if (["given", "refused", "held"].includes(status)) {
+    await Alert.updateMany(
+      {
+        doseLogId: dose._id,
+        alertType: "Missed Dose",
+        status: { $in: ["open", "acknowledged"] },
+      },
+      { $set: { status: "resolved", resolvedAt: new Date() } }
+    );
+    await syncPatientCriticalStatus(medication.patientId);
+  }
+
   await dose.populate("recordedBy", "name role");
   emitDashboardUpdate({ type: "dose_logged", patientId: medication.patientId });
 
@@ -226,9 +287,10 @@ const logDose = asyncHandler(async (req, res) => {
 // @route   GET /api/medications/:id/doses
 // @access  All authenticated roles
 const getDoses = asyncHandler(async (req, res) => {
+  const safeLimit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
   const doses = await DoseLog.find({ medicationId: req.params.id })
     .sort({ scheduledAt: -1 })
-    .limit(Number(req.query.limit) || 50)
+    .limit(safeLimit)
     .populate("recordedBy", "name role");
 
   apiResponse(res, 200, true, "Dose logs fetched", { doses });

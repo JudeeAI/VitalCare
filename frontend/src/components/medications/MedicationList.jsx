@@ -1,18 +1,18 @@
 import { formatDateTime } from "../../utils/formatDate";
 
 const statusStyles = {
-  pending: "bg-slate-100 text-slate-600",
-  given: "bg-emerald-50 text-emerald-700",
-  missed: "bg-rose-50 text-rose-700",
-  refused: "bg-amber-50 text-amber-700",
-  held: "bg-slate-100 text-slate-500",
+  pending: "bg-slate-100 text-slate-600 dark:bg-ink dark:text-slate-300",
+  given: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300",
+  missed: "bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300",
+  refused: "bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300",
+  held: "bg-slate-100 text-slate-500 dark:bg-ink dark:text-slate-400",
 };
 
 const medStatusStyles = {
-  active: "bg-emerald-50 text-emerald-700",
-  held: "bg-amber-50 text-amber-700",
-  completed: "bg-slate-100 text-slate-500",
-  discontinued: "bg-slate-100 text-slate-500",
+  active: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300",
+  held: "bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300",
+  completed: "bg-slate-100 text-slate-500 dark:bg-ink dark:text-slate-400",
+  discontinued: "bg-slate-100 text-slate-500 dark:bg-ink dark:text-slate-400",
 };
 
 export default function MedicationList({
@@ -40,7 +40,7 @@ export default function MedicationList({
   return (
     <div className="space-y-4">
       {missedCount > 0 && (
-        <div className="flex items-center gap-2 px-3 py-2 rounded-sm bg-rose-50 border border-rose-100 text-sm text-rose-700">
+        <div className="flex items-center gap-2 px-3 py-2 rounded-sm bg-rose-50 dark:bg-rose-950/35 border border-rose-100 dark:border-rose-800/60 text-sm text-rose-700 dark:text-rose-300">
           <span className="w-2 h-2 rounded-full bg-rose-600 shrink-0" />
           {missedCount} missed dose{missedCount === 1 ? "" : "s"} on record for this patient.
         </div>
@@ -48,9 +48,17 @@ export default function MedicationList({
 
       {medications.map((med) => {
         const doses = dosesFor(med._id);
-        const due = doses.filter((d) => d.status === "pending" && new Date(d.scheduledAt).getTime() <= now + 2 * 60 * 60 * 1000);
+        const due = doses.filter(
+          (d) =>
+            (d.status === "pending" &&
+              new Date(d.scheduledAt).getTime() <= now + 2 * 60 * 60 * 1000) ||
+            d.status === "missed"
+        );
         const upcoming = doses.filter((d) => d.status === "pending" && !due.includes(d));
-        const recent = doses.filter((d) => d.status !== "pending").slice(-5).reverse();
+        const recent = doses
+          .filter((d) => d.status !== "pending" && d.status !== "missed")
+          .slice(-5)
+          .reverse();
 
         return (
           <div
@@ -61,7 +69,11 @@ export default function MedicationList({
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <h3 className="text-sm font-semibold text-ink dark:text-white">{med.drugName}</h3>
-                  <span className={`text-[11px] font-medium px-2 py-0.5 rounded-sm ${medStatusStyles[med.status] || medStatusStyles.active}`}>
+                  <span
+                    className={`text-[11px] font-medium px-2 py-0.5 rounded-sm ${
+                      medStatusStyles[med.status] || medStatusStyles.active
+                    }`}
+                  >
                     {med.status}
                   </span>
                 </div>
@@ -84,18 +96,27 @@ export default function MedicationList({
                   <button
                     type="button"
                     onClick={() => onUpdateStatus(med._id, "held")}
-                    className="text-xs text-slate-500 hover:text-ink px-2 py-1"
+                    className="text-xs text-slate-500 dark:text-slate-300 hover:text-ink dark:hover:text-white px-2 py-1"
                   >
                     Hold
                   </button>
                   <button
                     type="button"
                     onClick={() => onUpdateStatus(med._id, "discontinued")}
-                    className="text-xs text-slate-500 hover:text-rose-600 px-2 py-1"
+                    className="text-xs text-slate-500 dark:text-slate-300 hover:text-rose-600 px-2 py-1"
                   >
                     Stop
                   </button>
                 </div>
+              )}
+              {canPrescribe && med.status === "held" && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateStatus(med._id, "active")}
+                  className="text-xs text-trace-spo2 hover:underline px-2 py-1 shrink-0"
+                >
+                  Resume
+                </button>
               )}
             </div>
 
@@ -136,16 +157,18 @@ export default function MedicationList({
                 </DoseGroup>
               )}
 
-              {canAdminister && med.status === "active" && (!med.scheduleTimes || med.scheduleTimes.length === 0) && (
-                <button
-                  type="button"
-                  disabled={loggingId === `prn-${med._id}`}
-                  onClick={() => onLogDose(med._id, { status: "given" }, `prn-${med._id}`)}
-                  className="text-xs font-medium px-3 py-1.5 rounded-sm bg-ink text-white hover:bg-ink-soft disabled:opacity-50"
-                >
-                  {loggingId === `prn-${med._id}` ? "Logging…" : "Log PRN dose now"}
-                </button>
-              )}
+              {canAdminister &&
+                med.status === "active" &&
+                (!med.scheduleTimes || med.scheduleTimes.length === 0) && (
+                  <button
+                    type="button"
+                    disabled={loggingId === `prn-${med._id}`}
+                    onClick={() => onLogDose(med._id, { status: "given" }, `prn-${med._id}`)}
+                    className="text-xs font-medium px-3 py-1.5 rounded-sm bg-ink text-white hover:bg-ink-soft disabled:opacity-50"
+                  >
+                    {loggingId === `prn-${med._id}` ? "Logging…" : "Log PRN dose now"}
+                  </button>
+                )}
 
               {!due.length && !upcoming.length && !recent.length && (
                 <p className="text-xs text-slate-400">No dose slots in the current window.</p>
@@ -161,7 +184,7 @@ export default function MedicationList({
 function DoseGroup({ title, accent, children }) {
   return (
     <div>
-      <p className="text-[11px] uppercase tracking-wider font-medium text-slate-500 flex items-center gap-1.5 mb-1.5">
+      <p className="text-[11px] uppercase tracking-wider font-medium text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mb-1.5">
         <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: accent }} />
         {title}
       </p>
@@ -173,25 +196,32 @@ function DoseGroup({ title, accent, children }) {
 }
 
 function DoseRow({ dose, canAdminister, onLog, logging }) {
+  const actionable = dose.status === "pending" || dose.status === "missed";
   return (
-    <li className="flex items-center justify-between gap-3 px-3 py-2">
+    <li className="flex items-center justify-between gap-3 px-3 py-2 flex-wrap">
       <div>
         <p className="text-sm text-ink dark:text-white">
           {formatDateTime(dose.scheduledAt)}
           {dose.givenAt && dose.status === "given" && (
-            <span className="text-xs text-slate-400 ml-2">given {formatDateTime(dose.givenAt)}</span>
+            <span className="text-xs text-slate-400 ml-2">
+              given {formatDateTime(dose.givenAt)}
+            </span>
           )}
         </p>
         {dose.recordedBy?.name && (
           <p className="text-xs text-slate-400">by {dose.recordedBy.name}</p>
         )}
-        {dose.notes && <p className="text-xs text-slate-500">{dose.notes}</p>}
+        {dose.notes && <p className="text-xs text-slate-500 dark:text-slate-300">{dose.notes}</p>}
       </div>
       <div className="flex items-center gap-2 shrink-0">
-        <span className={`text-[11px] font-medium px-2 py-0.5 rounded-sm capitalize ${statusStyles[dose.status]}`}>
+        <span
+          className={`text-[11px] font-medium px-2 py-0.5 rounded-sm capitalize ${
+            statusStyles[dose.status] || statusStyles.pending
+          }`}
+        >
           {dose.status}
         </span>
-        {canAdminister && dose.status === "pending" && (
+        {canAdminister && actionable && (
           <>
             <button
               type="button"
@@ -199,13 +229,13 @@ function DoseRow({ dose, canAdminister, onLog, logging }) {
               onClick={() => onLog("given")}
               className="text-xs font-medium px-2.5 py-1 rounded-sm bg-trace-pulse text-white hover:bg-green-700 disabled:opacity-50"
             >
-              {logging ? "…" : "Given"}
+              {logging ? "…" : dose.status === "missed" ? "Give late" : "Given"}
             </button>
             <button
               type="button"
               disabled={logging}
               onClick={() => onLog("refused")}
-              className="text-xs font-medium px-2.5 py-1 rounded-sm border border-slate-200 text-slate-600 hover:border-slate-300 disabled:opacity-50"
+              className="text-xs font-medium px-2.5 py-1 rounded-sm border border-slate-200 dark:border-ink-line text-slate-600 dark:text-slate-300 hover:border-slate-300 disabled:opacity-50"
             >
               Refused
             </button>

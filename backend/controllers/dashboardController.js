@@ -3,13 +3,13 @@ const Patient = require("../models/Patient");
 const Vital = require("../models/Vital");
 const Alert = require("../models/Alert");
 const apiResponse = require("../utils/apiResponse");
+const { startOfDay } = require("../services/missedDoseService");
 
 // @desc    Get aggregate stats + widgets for the main dashboard
 // @route   GET /api/dashboard
 // @access  All authenticated roles
 const getDashboardStats = asyncHandler(async (req, res) => {
-  const startOfToday = new Date();
-  startOfToday.setHours(0, 0, 0, 0);
+  const startOfToday = startOfDay(new Date());
 
   const [
     totalPatients,

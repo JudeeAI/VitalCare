@@ -1,10 +1,17 @@
 const PDFDocument = require("pdfkit");
 
 /**
- * All PDF builders write directly to the provided `res` stream and return
- * the PDFDocument so callers can call .end() once finished, plus optionally
- * keep building. Callers are responsible for setting response headers first.
+ * All PDF builders write directly to the provided `res` stream and call
+ * `.end()` when finished. Callers are responsible for setting response headers first.
  */
+
+function sanitizeFilename(input, fallback = "report") {
+  const cleaned = String(input ?? "")
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80);
+  return cleaned || fallback;
+}
 
 function pdfHeader(doc, title, subtitle) {
   doc
@@ -35,7 +42,7 @@ function pdfHeader(doc, title, subtitle) {
 }
 
 function pdfFooter(doc) {
-  const generatedOn = new Date().toLocaleString();
+  const generatedOn = new Date().toISOString();
   doc
     .fontSize(8)
     .fillColor("#94A3B8")
@@ -44,15 +51,34 @@ function pdfFooter(doc) {
     });
 }
 
-function buildPatientReportPDF(res, patient, vitals, alerts) {
+function createPipedPDF(res) {
   const doc = new PDFDocument({ margin: 50 });
+  doc.on("error", (err) => {
+    console.error("PDF stream error:", err.message);
+    if (!res.headersSent) {
+      res.status(500).end();
+    } else {
+      res.destroy(err);
+    }
+  });
   doc.pipe(res);
+  return doc;
+}
+
+function buildPatientReportPDF(res, patient, vitals, alerts, counts = {}) {
+  const doc = createPipedPDF(res);
+  const totalVitals = counts.totalVitals ?? vitals.length;
+  const totalAlerts = counts.totalAlerts ?? alerts.length;
 
   pdfHeader(doc, `Patient Report — ${patient.fullName}`, `Hospital No. ${patient.hospitalNumber}`);
 
   doc.fontSize(11).font("Helvetica-Bold").text("Patient Information");
   doc.font("Helvetica").fontSize(10);
-  doc.text(`Age: ${patient.age}   Gender: ${patient.gender}   Ward: ${patient.ward}   Bed: ${patient.bedNumber || "—"}`);
+  doc.text(
+    `Age: ${patient.age}   Gender: ${patient.gender}   Ward: ${patient.ward}   Bed: ${
+      patient.bedNumber || "—"
+    }`
+  );
   doc.text(`Diagnosis: ${patient.diagnosis || "—"}`);
   doc.text(`Date admitted: ${new Date(patient.dateAdmitted).toLocaleDateString()}`);
   doc.text(`Status: ${patient.status}`);
@@ -65,13 +91,17 @@ function buildPatientReportPDF(res, patient, vitals, alerts) {
     doc.text(
       `BP ${latest.systolicBP}/${latest.diastolicBP} mmHg   Pulse ${latest.pulse} bpm   Temp ${latest.temperature}°C   RR ${latest.respiratoryRate}/min   SpO2 ${latest.oxygenSaturation}%`
     );
-    doc.text(`EWS: ${latest.ewsScore} (${latest.ewsRisk} risk)   Recorded: ${new Date(latest.recordedAt).toLocaleString()}`);
+    doc.text(
+      `EWS: ${latest.ewsScore} (${latest.ewsRisk} risk)   Recorded: ${new Date(
+        latest.recordedAt
+      ).toLocaleString()}`
+    );
   } else {
     doc.text("No vitals recorded yet.");
   }
   doc.moveDown(1);
 
-  doc.fontSize(11).font("Helvetica-Bold").text(`Vital Signs History (${vitals.length} records)`);
+  doc.fontSize(11).font("Helvetica-Bold").text(`Vital Signs History (${totalVitals} total, latest 15)`);
   doc.moveDown(0.3);
   vitals.slice(-15).forEach((v) => {
     doc
@@ -84,7 +114,11 @@ function buildPatientReportPDF(res, patient, vitals, alerts) {
   });
   doc.moveDown(1);
 
-  doc.fontSize(11).font("Helvetica-Bold").fillColor("#0B1220").text(`Alert History (${alerts.length})`);
+  doc
+    .fontSize(11)
+    .font("Helvetica-Bold")
+    .fillColor("#0B1220")
+    .text(`Alert History (${totalAlerts} total, latest 15)`);
   doc.moveDown(0.3);
   if (alerts.length === 0) {
     doc.font("Helvetica").fontSize(9).fillColor("#334155").text("No alerts recorded.");
@@ -93,8 +127,12 @@ function buildPatientReportPDF(res, patient, vitals, alerts) {
       doc
         .font("Helvetica")
         .fontSize(9)
-        .fillColor(a.severity === "critical" ? "#DC2626" : a.severity === "warning" ? "#D97706" : "#334155")
-        .text(`${new Date(a.createdAt).toLocaleString()}  |  [${a.severity.toUpperCase()}] ${a.alertType} — ${a.message}`);
+        .fillColor(
+          a.severity === "critical" ? "#DC2626" : a.severity === "warning" ? "#D97706" : "#334155"
+        )
+        .text(
+          `${new Date(a.createdAt).toLocaleString()}  |  [${a.severity.toUpperCase()}] ${a.alertType} — ${a.message}`
+        );
     });
   }
 
@@ -104,8 +142,7 @@ function buildPatientReportPDF(res, patient, vitals, alerts) {
 }
 
 function buildVitalsReportPDF(res, vitals, scopeLabel) {
-  const doc = new PDFDocument({ margin: 50 });
-  doc.pipe(res);
+  const doc = createPipedPDF(res);
 
   pdfHeader(doc, "Vital Signs Report", scopeLabel);
 
@@ -115,7 +152,7 @@ function buildVitalsReportPDF(res, vitals, scopeLabel) {
       .fontSize(9)
       .fillColor("#334155")
       .text(
-        `${new Date(v.recordedAt).toLocaleString()}  |  ${v.patientId?.fullName || ""}  BP ${v.systolicBP}/${v.diastolicBP}  HR ${v.pulse}  T ${v.temperature}°C  RR ${v.respiratoryRate}  SpO2 ${v.oxygenSaturation}%  EWS ${v.ewsScore} (${v.ewsRisk})`
+        `${new Date(v.recordedAt).toLocaleString()}  |  ${v.patientId?.fullName || "Unknown patient"}  BP ${v.systolicBP}/${v.diastolicBP}  HR ${v.pulse}  T ${v.temperature}°C  RR ${v.respiratoryRate}  SpO2 ${v.oxygenSaturation}%  EWS ${v.ewsScore} (${v.ewsRisk})`
       );
   });
 
@@ -125,8 +162,7 @@ function buildVitalsReportPDF(res, vitals, scopeLabel) {
 }
 
 function buildAlertReportPDF(res, alerts, scopeLabel) {
-  const doc = new PDFDocument({ margin: 50 });
-  doc.pipe(res);
+  const doc = createPipedPDF(res);
 
   pdfHeader(doc, "Alert Report", scopeLabel);
 
@@ -134,9 +170,11 @@ function buildAlertReportPDF(res, alerts, scopeLabel) {
     doc
       .font("Helvetica")
       .fontSize(9)
-      .fillColor(a.severity === "critical" ? "#DC2626" : a.severity === "warning" ? "#D97706" : "#334155")
+      .fillColor(
+        a.severity === "critical" ? "#DC2626" : a.severity === "warning" ? "#D97706" : "#334155"
+      )
       .text(
-        `${new Date(a.createdAt).toLocaleString()}  |  [${a.severity.toUpperCase()}] ${a.alertType} — ${a.patientId?.fullName || ""} — ${a.message} (${a.status})`
+        `${new Date(a.createdAt).toLocaleString()}  |  [${a.severity.toUpperCase()}] ${a.alertType} — ${a.patientId?.fullName || "Unknown patient"} — ${a.message} (${a.status})`
       );
   });
 
@@ -145,10 +183,20 @@ function buildAlertReportPDF(res, alerts, scopeLabel) {
   doc.end();
 }
 
-/** Minimal CSV escaping for fields that may contain commas/quotes/newlines */
+/**
+ * CSV escaping that handles commas/quotes/CR/LF AND neutralizes spreadsheet
+ * formula-injection prefixes (=, +, -, @, tab, CR) on non-numeric strings.
+ */
 function csvEscape(value) {
-  const str = String(value ?? "");
-  if (/[",\n]/.test(str)) {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  let str = String(value);
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;
@@ -194,6 +242,8 @@ function vitalsToCSV(vitals) {
 }
 
 module.exports = {
+  sanitizeFilename,
+  csvEscape,
   buildPatientReportPDF,
   buildVitalsReportPDF,
   buildAlertReportPDF,

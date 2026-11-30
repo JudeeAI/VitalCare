@@ -5,30 +5,31 @@ const Alert = require("../models/Alert");
 const apiResponse = require("../utils/apiResponse");
 const { evaluateVitals } = require("../services/alertEngine");
 const { calculateEWS, generateClinicalInsight } = require("../services/ewsService");
+const { syncPatientCriticalStatus } = require("../services/patientStatusService");
 const { emitNewAlert, emitDashboardUpdate } = require("../services/socketService");
 const { sendCriticalAlertEmail } = require("../services/emailService");
 
-// @desc    Record a new vital signs entry for a patient
-// @route   POST /api/vitals
-// @access  Nurse, Student Nurse, Admin
-const createVital = asyncHandler(async (req, res) => {
-  const patient = await Patient.findById(req.body.patientId);
-  if (!patient) {
-    res.status(404);
-    throw new Error("Patient not found");
+const ALLOWED_VITAL_FIELDS = [
+  "systolicBP",
+  "diastolicBP",
+  "pulse",
+  "temperature",
+  "respiratoryRate",
+  "oxygenSaturation",
+  "remarks",
+  "recordedAt",
+];
+
+function pickVitalFields(body) {
+  const picked = {};
+  for (const key of ALLOWED_VITAL_FIELDS) {
+    if (body[key] !== undefined) picked[key] = body[key];
   }
+  return picked;
+}
 
-  const ews = calculateEWS(req.body);
-
-  const vital = await Vital.create({
-    ...req.body,
-    recordedBy: req.user._id,
-    ewsScore: ews.score,
-    ewsRisk: ews.risk,
-  });
-
-  // Run alert engine against this reading
-  const detectedAlerts = evaluateVitals(req.body);
+async function generateAlertsForVital(patient, vital) {
+  const detectedAlerts = evaluateVitals(vital);
   const createdAlerts = [];
 
   for (const a of detectedAlerts) {
@@ -45,23 +46,48 @@ const createVital = asyncHandler(async (req, res) => {
 
   // If overall EWS risk is high/medium but no individual threshold alert
   // was raised, still flag a composite "Deterioration Risk" alert.
-  if (ews.risk !== "low" && detectedAlerts.length === 0) {
+  if (vital.ewsRisk !== "low" && detectedAlerts.length === 0) {
     const alert = await Alert.create({
       patientId: patient._id,
       vitalId: vital._id,
       alertType: "Deterioration Risk",
-      severity: ews.risk === "high" ? "critical" : "warning",
-      message: `Composite Early Warning Score ${ews.score} indicates ${ews.risk} risk`,
+      severity: vital.ewsRisk === "high" ? "critical" : "warning",
+      message: `Composite Early Warning Score ${vital.ewsScore} indicates ${vital.ewsRisk} risk`,
     });
     createdAlerts.push(alert);
     emitNewAlert(alert);
   }
 
-  // Update patient status flag if critical
-  if (createdAlerts.some((a) => a.severity === "critical")) {
-    patient.status = "critical";
-    await patient.save();
+  return createdAlerts;
+}
+
+// @desc    Record a new vital signs entry for a patient
+// @route   POST /api/vitals
+// @access  Nurse, Student Nurse, Admin
+const createVital = asyncHandler(async (req, res) => {
+  const patient = await Patient.findById(req.body.patientId);
+  if (!patient) {
+    res.status(404);
+    throw new Error("Patient not found");
   }
+  if (patient.status === "discharged") {
+    res.status(400);
+    throw new Error("Cannot record new vitals for a discharged patient");
+  }
+
+  const vitalFields = pickVitalFields(req.body);
+  const ews = calculateEWS(vitalFields);
+
+  const vital = await Vital.create({
+    ...vitalFields,
+    patientId: patient._id,
+    recordedBy: req.user._id,
+    ewsScore: ews.score,
+    ewsRisk: ews.risk,
+  });
+
+  const createdAlerts = await generateAlertsForVital(patient, vital);
+  await syncPatientCriticalStatus(patient._id);
 
   // Notify admins by email for any critical alert (best-effort, never blocks the response)
   createdAlerts
@@ -74,7 +100,7 @@ const createVital = asyncHandler(async (req, res) => {
       })
     );
 
-  const clinicalInsight = generateClinicalInsight(req.body, ews);
+  const clinicalInsight = generateClinicalInsight(vital, ews);
 
   emitDashboardUpdate({ type: "vital_recorded", patientId: patient._id });
 
@@ -91,16 +117,31 @@ const createVital = asyncHandler(async (req, res) => {
 // @access  All authenticated roles
 const getVitals = asyncHandler(async (req, res) => {
   const { patientId, page = 1, limit = 50 } = req.query;
+  const safePage = Math.max(1, Number(page) || 1);
+  const safeLimit = Math.min(200, Math.max(1, Number(limit) || 50));
+
   const query = {};
   if (patientId) query.patientId = patientId;
 
-  const vitals = await Vital.find(query)
-    .sort({ recordedAt: -1 })
-    .skip((Number(page) - 1) * Number(limit))
-    .limit(Number(limit))
-    .populate("recordedBy", "name role");
+  const [vitals, total] = await Promise.all([
+    Vital.find(query)
+      .sort({ recordedAt: -1 })
+      .skip((safePage - 1) * safeLimit)
+      .limit(safeLimit)
+      .populate("patientId", "fullName hospitalNumber ward")
+      .populate("recordedBy", "name role"),
+    Vital.countDocuments(query),
+  ]);
 
-  apiResponse(res, 200, true, "Vitals fetched successfully", { vitals });
+  apiResponse(res, 200, true, "Vitals fetched successfully", {
+    vitals,
+    pagination: {
+      total,
+      page: safePage,
+      limit: safeLimit,
+      totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+    },
+  });
 });
 
 // @desc    Get vitals history for a specific patient (for trend charts)
@@ -114,22 +155,47 @@ const getVitalsByPatient = asyncHandler(async (req, res) => {
   apiResponse(res, 200, true, "Patient vitals history fetched", { vitals });
 });
 
-// @desc    Update a vital record (e.g. correcting a data-entry error)
+// @desc    Update a vital record (recalculates EWS and reconciles alerts)
 // @route   PUT /api/vitals/:id
 // @access  Nurse, Admin
 const updateVital = asyncHandler(async (req, res) => {
-  const vital = await Vital.findByIdAndUpdate(req.params.id, req.body, {
-    new: true,
-    runValidators: true,
-  });
+  const vital = await Vital.findById(req.params.id);
   if (!vital) {
     res.status(404);
     throw new Error("Vital record not found");
   }
-  apiResponse(res, 200, true, "Vital record updated", { vital });
+
+  const updates = pickVitalFields(req.body);
+  Object.assign(vital, updates);
+
+  const ews = calculateEWS(vital);
+  vital.ewsScore = ews.score;
+  vital.ewsRisk = ews.risk;
+  await vital.save();
+
+  // Resolve superseded open/acknowledged alerts from the erroneous reading and re-evaluate
+  await Alert.updateMany(
+    { vitalId: vital._id, status: { $in: ["open", "acknowledged"] } },
+    { $set: { status: "resolved", resolvedAt: new Date() } }
+  );
+
+  const patient = await Patient.findById(vital.patientId);
+  let createdAlerts = [];
+  if (patient) {
+    createdAlerts = await generateAlertsForVital(patient, vital);
+    await syncPatientCriticalStatus(patient._id);
+  }
+
+  emitDashboardUpdate({ type: "vital_updated", patientId: vital.patientId });
+
+  apiResponse(res, 200, true, "Vital record updated", {
+    vital,
+    alerts: createdAlerts,
+    ews,
+  });
 });
 
-// @desc    Delete a vital record
+// @desc    Delete a vital record (and linked alerts, reconciling patient status)
 // @route   DELETE /api/vitals/:id
 // @access  Admin only
 const deleteVital = asyncHandler(async (req, res) => {
@@ -138,6 +204,11 @@ const deleteVital = asyncHandler(async (req, res) => {
     res.status(404);
     throw new Error("Vital record not found");
   }
+
+  await Alert.deleteMany({ vitalId: vital._id });
+  await syncPatientCriticalStatus(vital.patientId);
+  emitDashboardUpdate({ type: "vital_deleted", patientId: vital.patientId });
+
   apiResponse(res, 200, true, "Vital record deleted");
 });
 

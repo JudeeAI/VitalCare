@@ -1,5 +1,7 @@
 const mongoose = require("mongoose");
 
+const HHMM_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
+
 /**
  * Medication — a prescribed drug linked to a patient.
  * scheduleTimes (HH:mm) drives pending dose slots and missed-dose detection.
@@ -21,10 +23,18 @@ const medicationSchema = new mongoose.Schema(
       default: "oral",
     },
     prescribedBy: { type: String, required: true, trim: true }, // clinician name
-    scheduleTimes: [{ type: String }], // ["08:00", "20:00"]
+    scheduleTimes: [
+      {
+        type: String,
+        validate: {
+          validator: (v) => HHMM_REGEX.test(v),
+          message: "Each schedule time must be in 24-hour HH:mm format (00:00–23:59)",
+        },
+      },
+    ], // ["08:00", "20:00"]
     startDate: { type: Date, default: Date.now },
     endDate: { type: Date },
-    instructions: { type: String, trim: true },
+    instructions: { type: String, trim: true, maxlength: 500 },
     status: {
       type: String,
       enum: ["active", "held", "completed", "discontinued"],

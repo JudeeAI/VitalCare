@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { io } from "socket.io-client";
 import { useAuth } from "./AuthContext";
 
@@ -6,27 +6,39 @@ const SocketContext = createContext(null);
 
 export function SocketProvider({ children }) {
   const { user } = useAuth();
-  const socketRef = useRef(null);
+  const [socket, setSocket] = useState(null);
   const [lastAlert, setLastAlert] = useState(null);
+  const [lastDashboardEvent, setLastDashboardEvent] = useState(null);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      setSocket(null);
+      return undefined;
+    }
 
-    const socket = io(import.meta.env.VITE_SOCKET_URL || "http://localhost:5000", {
+    const token = localStorage.getItem("vc_token");
+    const socketUrl = import.meta.env.VITE_SOCKET_URL || undefined; // undefined = same-origin (proxied in dev)
+
+    const instance = io(socketUrl, {
       withCredentials: true,
+      auth: token ? { token } : undefined,
     });
-    socketRef.current = socket;
 
-    socket.on("new_alert", (alert) => setLastAlert(alert));
+    setSocket(instance);
+
+    instance.on("new_alert", (alert) => setLastAlert(alert));
+    instance.on("dashboard_update", (payload) =>
+      setLastDashboardEvent({ ...payload, receivedAt: Date.now() })
+    );
 
     return () => {
-      socket.disconnect();
-      socketRef.current = null;
+      instance.disconnect();
+      setSocket(null);
     };
   }, [user]);
 
   return (
-    <SocketContext.Provider value={{ socket: socketRef.current, lastAlert }}>
+    <SocketContext.Provider value={{ socket, lastAlert, lastDashboardEvent }}>
       {children}
     </SocketContext.Provider>
   );
