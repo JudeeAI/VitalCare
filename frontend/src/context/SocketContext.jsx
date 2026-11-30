@@ -1,44 +1,68 @@
-import { createContext, useContext, useEffect, useState } from "react";
-import { io } from "socket.io-client";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import api from "../services/api";
 import { useAuth } from "./AuthContext";
 
 const SocketContext = createContext(null);
+const REFRESH_INTERVAL_MS = 20_000;
 
+// Vercel functions cannot keep a Socket.IO server alive. Poll the existing
+// authenticated alert endpoint instead, while keeping the same refresh signals
+// for dashboard, vitals, alerts, and notification components.
 export function SocketProvider({ children }) {
   const { user } = useAuth();
-  const [socket, setSocket] = useState(null);
   const [lastAlert, setLastAlert] = useState(null);
   const [lastDashboardEvent, setLastDashboardEvent] = useState(null);
+  const lastAlertId = useRef(null);
+  const hasLoadedBaseline = useRef(false);
 
   useEffect(() => {
+    let active = true;
+    let requestInFlight = false;
+    lastAlertId.current = null;
+    hasLoadedBaseline.current = false;
+    setLastAlert(null);
+
     if (!user) {
-      setSocket(null);
+      setLastDashboardEvent(null);
       return undefined;
     }
 
-    const token = localStorage.getItem("vc_token");
-    const socketUrl = import.meta.env.VITE_SOCKET_URL || undefined; // undefined = same-origin (proxied in dev)
+    const refresh = async () => {
+      if (!active || requestInFlight || document.visibilityState === "hidden") return;
+      requestInFlight = true;
+      try {
+        const { data } = await api.get("/alerts", { params: { page: 1, limit: 1 } });
+        if (!active) return;
 
-    const instance = io(socketUrl, {
-      withCredentials: true,
-      auth: token ? { token } : undefined,
-    });
+        const latest = data.data?.alerts?.[0];
+        const latestId = latest?._id ? String(latest._id) : null;
+        if (!hasLoadedBaseline.current) {
+          lastAlertId.current = latestId;
+          hasLoadedBaseline.current = true;
+        } else if (latest && latestId && latestId !== lastAlertId.current) {
+          lastAlertId.current = latestId;
+          setLastAlert(latest);
+        }
 
-    setSocket(instance);
+        setLastDashboardEvent({ type: "vital_poll", receivedAt: Date.now() });
+      } catch {
+        // Keep the workspace usable during brief network/API interruptions;
+        // the next poll will retry and the pages already show their own errors.
+      } finally {
+        requestInFlight = false;
+      }
+    };
 
-    instance.on("new_alert", (alert) => setLastAlert(alert));
-    instance.on("dashboard_update", (payload) =>
-      setLastDashboardEvent({ ...payload, receivedAt: Date.now() })
-    );
-
+    refresh();
+    const timer = window.setInterval(refresh, REFRESH_INTERVAL_MS);
     return () => {
-      instance.disconnect();
-      setSocket(null);
+      active = false;
+      window.clearInterval(timer);
     };
   }, [user]);
 
   return (
-    <SocketContext.Provider value={{ socket, lastAlert, lastDashboardEvent }}>
+    <SocketContext.Provider value={{ socket: null, lastAlert, lastDashboardEvent }}>
       {children}
     </SocketContext.Provider>
   );

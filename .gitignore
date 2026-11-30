@@ -11,6 +11,8 @@ pnpm-debug.log*
 !**/.env.example
 
 # Build & test outputs
+.next/
+.vercel/
 **/dist/
 **/build/
 **/coverage/
