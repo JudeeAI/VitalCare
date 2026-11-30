@@ -5,6 +5,10 @@ export const alertService = {
     const { data } = await api.get("/alerts", { params });
     return data.data.alerts;
   },
+  async getPage(params = {}) {
+    const { data } = await api.get("/alerts", { params });
+    return data.data; // { alerts, pagination }
+  },
   async update(id, payload) {
     const { data } = await api.put(`/alerts/${id}`, payload);
     return data.data.alert;

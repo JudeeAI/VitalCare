@@ -6,14 +6,22 @@ function getTransporter() {
   if (transporter) return transporter;
   if (!process.env.SMTP_HOST) return null;
 
+  const port = Number(process.env.SMTP_PORT || 587);
+  const secure =
+    process.env.SMTP_SECURE !== undefined
+      ? process.env.SMTP_SECURE === "true"
+      : port === 465;
+
   transporter = nodemailer.createTransport({
     host: process.env.SMTP_HOST,
-    port: Number(process.env.SMTP_PORT || 587),
-    secure: false,
-    auth: {
-      user: process.env.SMTP_USER,
-      pass: process.env.SMTP_PASS,
-    },
+    port,
+    secure,
+    auth: process.env.SMTP_USER
+      ? {
+          user: process.env.SMTP_USER,
+          pass: process.env.SMTP_PASS,
+        }
+      : undefined,
   });
   return transporter;
 }
@@ -40,4 +48,26 @@ async function sendCriticalAlertEmail({ patientName, alertType, message }) {
   }
 }
 
-module.exports = { sendCriticalAlertEmail };
+/**
+ * Sends a password-reset link to a registered user when SMTP is configured.
+ * Silently logs & resolves if SMTP isn't configured.
+ */
+async function sendPasswordResetEmail({ to, name, resetUrl }) {
+  const t = getTransporter();
+  if (!t || !to) return false;
+
+  try {
+    await t.sendMail({
+      from: process.env.SMTP_USER,
+      to,
+      subject: "VitalCare — Password Reset Request",
+      text: `Hello ${name || "clinician"},\n\nA password reset was requested for your VitalCare account.\n\nReset your password within 30 minutes using the link below:\n${resetUrl}\n\nIf you did not request this, you can safely ignore this email.`,
+    });
+    return true;
+  } catch (err) {
+    console.error("Failed to send password reset email:", err.message);
+    return false;
+  }
+}
+
+module.exports = { sendCriticalAlertEmail, sendPasswordResetEmail };

@@ -8,8 +8,8 @@ const User = require("../models/User");
 const protect = asyncHandler(async (req, res, next) => {
   let token;
 
-  if (req.headers.authorization && req.headers.authorization.startsWith("Bearer")) {
-    token = req.headers.authorization.split(" ")[1];
+  if (req.headers.authorization && req.headers.authorization.startsWith("Bearer ")) {
+    token = req.headers.authorization.slice(7).trim();
   } else if (req.cookies && req.cookies.token) {
     token = req.cookies.token;
   }
@@ -19,21 +19,25 @@ const protect = asyncHandler(async (req, res, next) => {
     throw new Error("Not authorized, no token provided");
   }
 
+  let decoded;
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const user = await User.findById(decoded.id);
-
-    if (!user || !user.isActive) {
-      res.status(401);
-      throw new Error("Not authorized, user not found or deactivated");
-    }
-
-    req.user = user;
-    next();
-  } catch (error) {
+    decoded = jwt.verify(token, process.env.JWT_SECRET);
+  } catch {
     res.status(401);
     throw new Error("Not authorized, token invalid or expired");
   }
+
+  // Let transient DB errors bubble to centralized errorHandler as 500 rather
+  // than misclassifying them as 401 and forcing client logout.
+  const user = await User.findById(decoded.id);
+
+  if (!user || !user.isActive) {
+    res.status(401);
+    throw new Error("Not authorized, user not found or deactivated");
+  }
+
+  req.user = user;
+  next();
 });
 
 module.exports = { protect };

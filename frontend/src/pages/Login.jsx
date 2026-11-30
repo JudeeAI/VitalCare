@@ -37,7 +37,7 @@ export default function Login() {
         <div>
           <p className="text-xs uppercase tracking-wider text-slate-500 mb-3">Monitoring, made legible</p>
           <h1 className="text-3xl font-semibold text-white max-w-md leading-snug">
-            Five channels. One ward view. Every reading scored the moment it's taken.
+            Five channels. One ward view. Every reading scored the moment it&apos;s taken.
           </h1>
           <svg viewBox="0 0 400 90" className="mt-8 w-full max-w-md">
             <polyline
@@ -50,40 +50,50 @@ export default function Login() {
           </svg>
         </div>
 
-        <p className="text-xs text-slate-500">© {new Date().getFullYear()} VitalCare. For clinical use under qualified supervision.</p>
+        <p className="text-xs text-slate-500">
+          © {new Date().getFullYear()} VitalCare. For clinical use under qualified supervision.
+        </p>
       </div>
 
       {/* Right: auth card */}
-      <div className="flex-1 flex items-center justify-center bg-paper p-6">
+      <div className="flex-1 flex items-center justify-center bg-paper dark:bg-paper-dark p-6">
         <div className="w-full max-w-sm">
           <div className="mb-8 lg:hidden flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-trace-pulse" />
-            <span className="font-mono text-sm tracking-wide text-ink">VitalCare</span>
+            <span className="font-mono text-sm tracking-wide text-ink dark:text-white">VitalCare</span>
           </div>
 
-          <h2 className="text-xl font-semibold text-ink mb-1">Sign in</h2>
-          <p className="text-sm text-slate-500 mb-6">Access your ward dashboard.</p>
+          <h2 className="text-xl font-semibold text-ink dark:text-white mb-1">Sign in</h2>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">Access your ward dashboard.</p>
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <label className="block">
-              <span className="text-xs font-medium text-slate-500">Email</span>
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Email</span>
               <input
                 type="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="mt-1 w-full px-3 py-2.5 text-sm border border-slate-200 rounded-sm bg-white focus:border-trace-spo2"
+                className="mt-1 w-full px-3 py-2.5 text-sm border border-slate-200 dark:border-ink-line rounded-sm bg-white dark:bg-ink dark:text-white focus:border-trace-spo2"
                 placeholder="you@hospital.org"
               />
             </label>
             <label className="block">
-              <span className="text-xs font-medium text-slate-500">Password</span>
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Password</span>
+                <Link
+                  to="/forgot-password"
+                  className="text-xs text-slate-500 dark:text-slate-400 hover:text-trace-spo2"
+                >
+                  Forgot password?
+                </Link>
+              </div>
               <input
                 type="password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="mt-1 w-full px-3 py-2.5 text-sm border border-slate-200 rounded-sm bg-white focus:border-trace-spo2"
+                className="mt-1 w-full px-3 py-2.5 text-sm border border-slate-200 dark:border-ink-line rounded-sm bg-white dark:bg-ink dark:text-white focus:border-trace-spo2"
                 placeholder="••••••••"
               />
             </label>
@@ -97,9 +107,9 @@ export default function Login() {
             </button>
           </form>
 
-          <p className="text-sm text-slate-500 mt-6">
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-6">
             New here?{" "}
-            <Link to="/register" className="font-medium text-ink hover:text-trace-spo2">
+            <Link to="/register" className="font-medium text-ink dark:text-white hover:text-trace-spo2">
               Create an account
             </Link>
           </p>

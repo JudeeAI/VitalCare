@@ -3,6 +3,7 @@ const Patient = require("../models/Patient");
 const Vital = require("../models/Vital");
 const Alert = require("../models/Alert");
 const {
+  sanitizeFilename,
   buildPatientReportPDF,
   buildVitalsReportPDF,
   buildAlertReportPDF,
@@ -18,15 +19,21 @@ const patientReportPDF = asyncHandler(async (req, res) => {
     res.status(404);
     throw new Error("Patient not found");
   }
-  const vitals = await Vital.find({ patientId: patient._id }).sort({ recordedAt: 1 });
-  const alerts = await Alert.find({ patientId: patient._id }).sort({ createdAt: 1 });
+
+  const [latestVitalsDesc, totalVitals, latestAlertsDesc, totalAlerts] = await Promise.all([
+    Vital.find({ patientId: patient._id }).sort({ recordedAt: -1 }).limit(15),
+    Vital.countDocuments({ patientId: patient._id }),
+    Alert.find({ patientId: patient._id }).sort({ createdAt: -1 }).limit(15),
+    Alert.countDocuments({ patientId: patient._id }),
+  ]);
+
+  const vitals = latestVitalsDesc.reverse();
+  const alerts = latestAlertsDesc.reverse();
+  const safeHospNo = sanitizeFilename(patient.hospitalNumber, "patient");
 
   res.setHeader("Content-Type", "application/pdf");
-  res.setHeader(
-    "Content-Disposition",
-    `attachment; filename="patient-${patient.hospitalNumber}-report.pdf"`
-  );
-  buildPatientReportPDF(res, patient, vitals, alerts);
+  res.setHeader("Content-Disposition", `attachment; filename="patient-${safeHospNo}-report.pdf"`);
+  buildPatientReportPDF(res, patient, vitals, alerts, { totalVitals, totalAlerts });
 });
 
 // @desc    Vital signs report as PDF (optionally scoped to one patient)
@@ -34,7 +41,10 @@ const patientReportPDF = asyncHandler(async (req, res) => {
 const vitalsReportPDF = asyncHandler(async (req, res) => {
   const { patientId } = req.query;
   const query = patientId ? { patientId } : {};
-  const vitals = await Vital.find(query).sort({ recordedAt: -1 }).limit(500).populate("patientId", "fullName");
+  const vitals = await Vital.find(query)
+    .sort({ recordedAt: -1 })
+    .limit(500)
+    .populate("patientId", "fullName");
 
   let scopeLabel = "All patients";
   if (patientId) {
@@ -52,7 +62,10 @@ const vitalsReportPDF = asyncHandler(async (req, res) => {
 const alertReportPDF = asyncHandler(async (req, res) => {
   const { patientId } = req.query;
   const query = patientId ? { patientId } : {};
-  const alerts = await Alert.find(query).sort({ createdAt: -1 }).limit(500).populate("patientId", "fullName");
+  const alerts = await Alert.find(query)
+    .sort({ createdAt: -1 })
+    .limit(500)
+    .populate("patientId", "fullName");
 
   let scopeLabel = "All patients";
   if (patientId) {
@@ -68,10 +81,10 @@ const alertReportPDF = asyncHandler(async (req, res) => {
 // @desc    Export all patient records as CSV
 // @route   GET /api/reports/patients/csv
 const patientsCSV = asyncHandler(async (req, res) => {
-  const patients = await Patient.find().sort({ createdAt: -1 });
+  const patients = await Patient.find().sort({ createdAt: -1 }).limit(5000);
   const csv = patientsToCSV(patients);
 
-  res.setHeader("Content-Type", "text/csv");
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
   res.setHeader("Content-Disposition", `attachment; filename="patients.csv"`);
   res.send(csv);
 });
@@ -88,7 +101,7 @@ const vitalsCSV = asyncHandler(async (req, res) => {
     .populate("recordedBy", "name");
   const csv = vitalsToCSV(vitals);
 
-  res.setHeader("Content-Type", "text/csv");
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
   res.setHeader("Content-Disposition", `attachment; filename="vitals.csv"`);
   res.send(csv);
 });

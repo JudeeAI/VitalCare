@@ -11,6 +11,8 @@ const GRACE_MINUTES = 60;
 /** How many calendar days ahead to ensure pending dose slots exist */
 const LOOKAHEAD_DAYS = 2;
 
+const HHMM_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
+
 /**
  * Map common nursing frequency codes → daily HH:mm slots.
  * Empty array = PRN / as-needed (never auto-scheduled or auto-missed).
@@ -27,7 +29,7 @@ const FREQUENCY_SCHEDULES = {
   QID: ["08:00", "12:00", "16:00", "20:00"],
   "FOUR TIMES DAILY": ["08:00", "12:00", "16:00", "20:00"],
   Q4H: ["00:00", "04:00", "08:00", "12:00", "16:00", "20:00"],
-  Q6H: ["06:00", "12:00", "18:00", "00:00"],
+  Q6H: ["00:00", "06:00", "12:00", "18:00"],
   Q8H: ["06:00", "14:00", "22:00"],
   Q12H: ["08:00", "20:00"],
   PRN: [],
@@ -35,9 +37,17 @@ const FREQUENCY_SCHEDULES = {
   "AS REQUIRED": [],
 };
 
+function normalizeHHMM(raw) {
+  const str = String(raw || "").trim();
+  if (!HHMM_REGEX.test(str)) {
+    throw new Error(`Invalid schedule time "${str}". Expected HH:mm (00:00–23:59)`);
+  }
+  return str;
+}
+
 function resolveScheduleTimes(frequency, explicitTimes) {
   if (Array.isArray(explicitTimes) && explicitTimes.length > 0) {
-    return explicitTimes;
+    return Array.from(new Set(explicitTimes.map(normalizeHHMM))).sort();
   }
   const key = String(frequency || "")
     .trim()
@@ -65,33 +75,106 @@ function isPrn(medication) {
   const key = String(medication.frequency || "")
     .trim()
     .toUpperCase();
-  return key === "PRN" || key === "AS NEEDED" || key === "AS REQUIRED" || FREQUENCY_SCHEDULES[key]?.length === 0;
+  return (
+    key === "PRN" ||
+    key === "AS NEEDED" ||
+    key === "AS REQUIRED" ||
+    FREQUENCY_SCHEDULES[key]?.length === 0
+  );
 }
 
-function atLocalTime(day, hhmm) {
-  const [h, m] = hhmm.split(":").map(Number);
-  const d = new Date(day);
-  d.setHours(h, m || 0, 0, 0);
-  return d;
+function getWardTimezone() {
+  return process.env.WARD_TIMEZONE || "UTC";
 }
 
-function startOfDay(date) {
-  const d = new Date(date);
-  d.setHours(0, 0, 0, 0);
-  return d;
+/**
+ * Returns { year, month, day } for `date` in `timeZone`.
+ */
+function getZonedDateParts(date, timeZone = getWardTimezone()) {
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const parts = fmt.formatToParts(new Date(date));
+  const map = {};
+  for (const p of parts) {
+    if (p.type !== "literal") map[p.type] = Number(p.value);
+  }
+  return { year: map.year, month: map.month, day: map.day };
 }
 
-function addDays(date, n) {
-  const d = new Date(date);
-  d.setDate(d.getDate() + n);
-  return d;
+/**
+ * Converts a wall-clock YYYY-MM-DD + HH:mm in `timeZone` to an exact UTC Date.
+ */
+function zonedTimeToUtc({ year, month, day }, hhmm, timeZone = getWardTimezone()) {
+  const [h, m] = normalizeHHMM(hhmm).split(":").map(Number);
+  const utcGuess = Date.UTC(year, month - 1, day, h, m, 0, 0);
+
+  // Measure timezone offset at utcGuess using Intl parts
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  const parts = fmt.formatToParts(new Date(utcGuess));
+  const map = {};
+  for (const p of parts) {
+    if (p.type !== "literal") map[p.type] = Number(p.value);
+  }
+  const asIfUtc = Date.UTC(
+    map.year,
+    map.month - 1,
+    map.day,
+    map.hour === 24 ? 0 : map.hour,
+    map.minute,
+    map.second
+  );
+  const offsetMs = asIfUtc - utcGuess;
+  return new Date(utcGuess - offsetMs);
+}
+
+function startOfDay(date, timeZone = getWardTimezone()) {
+  const parts = getZonedDateParts(date, timeZone);
+  return zonedTimeToUtc(parts, "00:00", timeZone);
+}
+
+function addCalendarDays({ year, month, day }, n) {
+  const d = new Date(Date.UTC(year, month - 1, day + n));
+  return {
+    year: d.getUTCFullYear(),
+    month: d.getUTCMonth() + 1,
+    day: d.getUTCDate(),
+  };
+}
+
+function compareDayParts(a, b) {
+  if (a.year !== b.year) return a.year - b.year;
+  if (a.month !== b.month) return a.month - b.month;
+  return a.day - b.day;
+}
+
+function formatWardDateTime(date, timeZone = getWardTimezone()) {
+  return new Date(date).toLocaleString("en-US", {
+    timeZone,
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 /**
  * Ensure pending DoseLog slots exist for an active scheduled medication
  * from startDate (or today) through LOOKAHEAD_DAYS.
  */
-async function ensurePendingDoses(medication) {
+async function ensurePendingDoses(medication, now = new Date()) {
   if (medication.status !== "active" || isPrn(medication)) return [];
 
   const times = medication.scheduleTimes?.length
@@ -100,25 +183,41 @@ async function ensurePendingDoses(medication) {
 
   if (!times.length) return [];
 
-  const today = startOfDay(new Date());
-  const medStart = startOfDay(medication.startDate || today);
-  const rangeStart = medStart > today ? medStart : today;
-  const rangeEnd = addDays(today, LOOKAHEAD_DAYS);
+  const tz = getWardTimezone();
+  const todayParts = getZonedDateParts(now, tz);
+  const medStartParts = medication.startDate
+    ? getZonedDateParts(medication.startDate, tz)
+    : todayParts;
+  const rangeStartParts = compareDayParts(medStartParts, todayParts) > 0 ? medStartParts : todayParts;
+  const rangeEndParts = addCalendarDays(todayParts, LOOKAHEAD_DAYS);
 
-  if (medication.endDate && startOfDay(medication.endDate) < rangeStart) return [];
+  if (medication.endDate) {
+    const endParts = getZonedDateParts(medication.endDate, tz);
+    if (compareDayParts(endParts, rangeStartParts) < 0) return [];
+  }
 
   const created = [];
-  const actionableFrom = new Date(Date.now() - GRACE_MINUTES * 60 * 1000);
+  const actionableFrom = new Date(now.getTime() - GRACE_MINUTES * 60 * 1000);
 
-  for (let day = new Date(rangeStart); day <= rangeEnd; day = addDays(day, 1)) {
-    if (medication.endDate && startOfDay(day) > startOfDay(medication.endDate)) break;
+  for (
+    let dayParts = rangeStartParts;
+    compareDayParts(dayParts, rangeEndParts) <= 0;
+    dayParts = addCalendarDays(dayParts, 1)
+  ) {
+    if (medication.endDate) {
+      const endParts = getZonedDateParts(medication.endDate, tz);
+      if (compareDayParts(dayParts, endParts) > 0) break;
+    }
 
     for (const hhmm of times) {
-      const scheduledAt = atLocalTime(day, hhmm);
-      // Don't create future slots for times earlier than startDate on the start day
+      let scheduledAt;
+      try {
+        scheduledAt = zonedTimeToUtc(dayParts, hhmm, tz);
+      } catch {
+        continue;
+      }
+
       if (scheduledAt < new Date(medication.startDate || 0)) continue;
-      // Don't backfill slots that are already past the grace window (avoids false missed
-      // flags when a med is charted mid-day)
       if (scheduledAt < actionableFrom) continue;
 
       try {
@@ -130,7 +229,6 @@ async function ensurePendingDoses(medication) {
         });
         created.push(dose);
       } catch (err) {
-        // Duplicate key = slot already exists
         if (err.code !== 11000) throw err;
       }
     }
@@ -142,8 +240,8 @@ async function ensurePendingDoses(medication) {
 /**
  * Flip overdue pending doses to missed and raise ward alerts.
  */
-async function flagMissedDoses() {
-  const cutoff = new Date(Date.now() - GRACE_MINUTES * 60 * 1000);
+async function flagMissedDoses(now = new Date()) {
+  const cutoff = new Date(now.getTime() - GRACE_MINUTES * 60 * 1000);
 
   const overdue = await DoseLog.find({
     status: "pending",
@@ -154,29 +252,34 @@ async function flagMissedDoses() {
 
   for (const dose of overdue) {
     const med = dose.medicationId;
-    if (!med || med.status !== "active") {
-      // Hold orphaned pending doses if med was discontinued
+    const patient = await Patient.findById(dose.patientId);
+
+    // Hold orphaned pending doses if med was discontinued or patient discharged/deleted
+    if (!med || med.status !== "active" || !patient || patient.status === "discharged") {
       dose.status = "held";
       await dose.save();
       continue;
     }
 
-    dose.status = "missed";
-    await dose.save();
+    // Atomic transition from pending -> missed so concurrent runners cannot double-alert
+    const claimed = await DoseLog.findOneAndUpdate(
+      { _id: dose._id, status: "pending" },
+      { $set: { status: "missed" } },
+      { new: true }
+    );
+    if (!claimed) continue;
 
-    // Avoid duplicate open missed-dose alerts for the same dose
     const existing = await Alert.findOne({
       doseLogId: dose._id,
       alertType: "Missed Dose",
       status: { $in: ["open", "acknowledged"] },
     });
     if (existing) {
-      flagged.push({ dose, alert: existing });
+      flagged.push({ dose: claimed, alert: existing });
       continue;
     }
 
-    const patient = await Patient.findById(dose.patientId);
-    const hoursLate = Math.round((Date.now() - new Date(dose.scheduledAt).getTime()) / 3600000);
+    const hoursLate = Math.round((now.getTime() - new Date(dose.scheduledAt).getTime()) / 3600000);
     const severity = hoursLate >= 4 ? "critical" : "warning";
 
     const alert = await Alert.create({
@@ -185,15 +288,22 @@ async function flagMissedDoses() {
       doseLogId: dose._id,
       alertType: "Missed Dose",
       severity,
-      message: `${med.drugName} ${med.dose} (${med.route}) was due at ${new Date(dose.scheduledAt).toLocaleString()} and has not been recorded as given.`,
+      message: `${med.drugName} ${med.dose} (${med.route}) was due at ${formatWardDateTime(
+        dose.scheduledAt
+      )} (${getWardTimezone()}) and has not been recorded as given.`,
     });
 
-    dose.alertId = alert._id;
-    await dose.save();
+    claimed.alertId = alert._id;
+    await claimed.save();
+
+    if (severity === "critical" && patient.status === "active") {
+      patient.status = "critical";
+      await patient.save();
+    }
 
     emitNewAlert(alert);
 
-    if (severity === "critical" && patient) {
+    if (severity === "critical") {
       sendCriticalAlertEmail({
         patientName: patient.fullName,
         alertType: alert.alertType,
@@ -201,7 +311,7 @@ async function flagMissedDoses() {
       });
     }
 
-    flagged.push({ dose, alert });
+    flagged.push({ dose: claimed, alert });
   }
 
   if (flagged.length) {
@@ -215,12 +325,12 @@ async function flagMissedDoses() {
  * Full pass used by the interval job and manual trigger:
  * ensure upcoming slots, then flag overdue ones.
  */
-async function runMissedDoseCheck() {
+async function runMissedDoseCheck(now = new Date()) {
   const active = await Medication.find({ status: "active" });
   for (const med of active) {
-    await ensurePendingDoses(med);
+    await ensurePendingDoses(med, now);
   }
-  const flagged = await flagMissedDoses();
+  const flagged = await flagMissedDoses(now);
   return { ensured: active.length, flagged: flagged.length, details: flagged };
 }
 
@@ -228,7 +338,11 @@ module.exports = {
   GRACE_MINUTES,
   FREQUENCY_SCHEDULES,
   resolveScheduleTimes,
+  normalizeHHMM,
   isPrn,
+  startOfDay,
+  zonedTimeToUtc,
+  getZonedDateParts,
   ensurePendingDoses,
   flagMissedDoses,
   runMissedDoseCheck,

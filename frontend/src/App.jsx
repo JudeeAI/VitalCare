@@ -12,6 +12,8 @@ import ProtectedRoute from "./components/layout/ProtectedRoute";
 import Landing from "./pages/Landing";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
+import ForgotPassword from "./pages/ForgotPassword";
+import ResetPassword from "./pages/ResetPassword";
 import Dashboard from "./pages/Dashboard";
 import Patients from "./pages/Patients";
 import PatientProfile from "./pages/PatientProfile";
@@ -30,6 +32,8 @@ export default function App() {
               <Route path="/" element={<Landing />} />
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
+              <Route path="/forgot-password" element={<ForgotPassword />} />
+              <Route path="/reset-password/:token" element={<ResetPassword />} />
 
               <Route
                 element={
@@ -66,6 +70,8 @@ function AppLayoutWithTitle() {
     "/reports": "Reports",
   };
   const location = useLocation();
-  const title = titles[location.pathname] || (location.pathname.startsWith("/patients/") ? "Patient Profile" : "VitalCare");
+  const title =
+    titles[location.pathname] ||
+    (location.pathname.startsWith("/patients/") ? "Patient Profile" : "VitalCare");
   return <AppLayout title={title} />;
 }
