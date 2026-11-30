@@ -17,26 +17,13 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
-          cache-dependency-path: |
-            backend/package-lock.json
-            frontend/package-lock.json
+          cache-dependency-path: package-lock.json
 
-      - name: Install backend dependencies
-        working-directory: backend
+      - name: Install application dependencies
         run: npm ci
 
-      - name: Run backend test suite
-        working-directory: backend
+      - name: Run backend and frontend tests
         run: npm test
 
-      - name: Install frontend dependencies
-        working-directory: frontend
-        run: npm ci
-
-      - name: Run frontend test suite
-        working-directory: frontend
-        run: npm test
-
-      - name: Build frontend bundle
-        working-directory: frontend
+      - name: Build Next.js application
         run: npm run build

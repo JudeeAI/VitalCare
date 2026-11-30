@@ -34,4 +34,4 @@ doseLogSchema.index({ medicationId: 1, scheduledAt: 1 }, { unique: true });
 doseLogSchema.index({ patientId: 1, scheduledAt: -1 });
 doseLogSchema.index({ status: 1, scheduledAt: 1 });
 
-module.exports = mongoose.model("DoseLog", doseLogSchema);
+module.exports = mongoose.models.DoseLog || mongoose.model("DoseLog", doseLogSchema);

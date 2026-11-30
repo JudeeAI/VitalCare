@@ -48,4 +48,4 @@ const medicationSchema = new mongoose.Schema(
 medicationSchema.index({ patientId: 1, status: 1 });
 medicationSchema.index({ patientId: 1, createdAt: -1 });
 
-module.exports = mongoose.model("Medication", medicationSchema);
+module.exports = mongoose.models.Medication || mongoose.model("Medication", medicationSchema);

@@ -17,41 +17,38 @@ nurses, nursing students, and clinics.
 | Dashboard live aggregation | ✅ `backend/controllers/dashboardController.js` |
 | Authenticated PDF / CSV reporting | ✅ `backend/services/reportService.js`, `frontend/src/services/reportService.js` |
 | Email notifications (critical alerts & password resets) | ✅ `backend/services/emailService.js` |
-| Authenticated real-time alerts (Socket.IO) | ✅ `backend/services/socketService.js` + frontend `SocketContext` |
-| React frontend (responsive drawer, dark mode, charts, eMAR) | ✅ `frontend/src/` |
+| Authenticated alert updates (20-second polling for serverless hosting) | ✅ `frontend/src/context/SocketContext.jsx` |
+| Next.js app and same-origin API deployment | ✅ `app/`, `pages/api/`, `backend/` |
+| React workspace (responsive drawer, dark mode, charts, eMAR) | ✅ `frontend/src/` |
 | Automated tests & GitHub Actions CI | ✅ `backend/tests/`, `frontend/src/utils/utils.test.js`, `.github/workflows/ci.yml` |
 | Deployment guide & security notes | ✅ `DEPLOYMENT.md`, `SECURITY.md` |
 
 ## Quick start
 
-### 1. Backend
+### 1. Configure the app
 ```bash
-cd backend
-cp .env.example .env   # fill in MONGO_URI and JWT_SECRET at minimum
+cp .env.example .env.local   # set MONGO_URI and JWT_SECRET
 npm install
-npm run seed           # optional: creates demo admin/nurse/student accounts + sample patients
-npm run dev            # http://localhost:5000
 ```
 
-### 2. Frontend
+### 2. Run the full app
 ```bash
-cd frontend
-cp .env.example .env   # leave VITE_API_URL blank locally to use the Vite /api dev proxy
-npm install
-npm run dev            # http://localhost:5173
+npm run dev                   # Next.js app + API at http://localhost:3000
 ```
 
 ### 3. Run tests & production build
 ```bash
-npm test               # runs backend + frontend test suites
-npm run build          # builds production frontend bundle
+npm test                      # backend + frontend utility suites
+npm run build                 # production Next.js build
 ```
+
+The Next.js API exposes the existing Express REST endpoints under `/api` and connects to MongoDB using `MONGO_URI`. The standalone Express server is still available with `npm --prefix backend run dev` for traditional local or long-running deployments. See `DEPLOYMENT.md` for Vercel and MongoDB Atlas setup.
 
 Register an account (nurse or student nurse) or sign in with a seeded demo
 account (`admin@vitalcare.local` / `nurse@vitalcare.local`, password
 `Password123!`), open a patient, then record a vital sign with an out-of-range
 value (e.g. pulse `120` or SpO2 `89%`) to see the Alert Engine and Early
-Warning Score fire in real time.
+Warning Score fire; serverless clients refresh alert views on a 20-second poll.
 
 ## Design system
 

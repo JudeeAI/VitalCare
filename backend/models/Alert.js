@@ -27,4 +27,4 @@ const alertSchema = new mongoose.Schema(
 alertSchema.index({ patientId: 1, createdAt: -1 });
 alertSchema.index({ status: 1, severity: 1 });
 
-module.exports = mongoose.model("Alert", alertSchema);
+module.exports = mongoose.models.Alert || mongoose.model("Alert", alertSchema);
