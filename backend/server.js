@@ -15,10 +15,11 @@ async function startServer() {
   const server = http.createServer(app);
 
   // --- Socket.IO ---
-  initSocket(server, process.env.CLIENT_URL || "http://localhost:5173");
+  initSocket(server, process.env.CLIENT_URL || true);
 
   const PORT = process.env.PORT || 5000;
-  server.listen(PORT, "0.0.0.0", () => {
+  const HOST = process.env.HOST || "0.0.0.0";
+  server.listen(PORT, HOST, () => {
     console.log(
       `VitalCare API running in ${process.env.NODE_ENV || "development"} mode on port ${PORT}`
     );

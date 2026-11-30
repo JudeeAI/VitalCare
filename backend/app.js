@@ -23,9 +23,10 @@ function createApp() {
 
   // --- Security & core middleware ---
   app.use(helmet());
+  const allowedOrigin = process.env.CLIENT_URL || true;
   app.use(
     cors({
-      origin: process.env.CLIENT_URL || "http://localhost:5173",
+      origin: allowedOrigin,
       credentials: true,
     })
   );
