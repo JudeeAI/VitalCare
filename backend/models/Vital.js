@@ -40,4 +40,4 @@ const vitalSchema = new mongoose.Schema(
 
 vitalSchema.index({ patientId: 1, recordedAt: -1 });
 
-module.exports = mongoose.model("Vital", vitalSchema);
+module.exports = mongoose.models.Vital || mongoose.model("Vital", vitalSchema);

@@ -32,6 +32,24 @@ test("POST /api/auth/register validates email and password before hitting DB", a
   assert.equal(res.body.errors.length, 3);
 });
 
+test("GET /api/cron/missed-doses requires a configured secret and valid bearer token", async () => {
+  const originalSecret = process.env.CRON_SECRET;
+  try {
+    delete process.env.CRON_SECRET;
+    const missing = await request(app).get("/api/cron/missed-doses");
+    assert.equal(missing.status, 503);
+
+    process.env.CRON_SECRET = "test-cron-secret";
+    const invalid = await request(app)
+      .get("/api/cron/missed-doses")
+      .set("Authorization", "Bearer wrong-secret");
+    assert.equal(invalid.status, 401);
+  } finally {
+    if (originalSecret === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = originalSecret;
+  }
+});
+
 test("POST /api/vitals rejects physiologically invalid readings via express-validator", async () => {
   const origFindById = User.findById;
   User.findById = async () => ({

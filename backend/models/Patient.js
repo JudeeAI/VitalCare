@@ -24,4 +24,4 @@ const patientSchema = new mongoose.Schema(
 
 patientSchema.index({ fullName: "text", hospitalNumber: "text" });
 
-module.exports = mongoose.model("Patient", patientSchema);
+module.exports = mongoose.models.Patient || mongoose.model("Patient", patientSchema);

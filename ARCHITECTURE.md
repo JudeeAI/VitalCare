@@ -1,112 +1,52 @@
 # VitalCare — Architecture & Folder Structure
 
-## 1. High-Level Architecture
+## High-level architecture
 
 ```
-┌─────────────────┐      HTTPS/REST       ┌──────────────────┐      Mongoose      ┌─────────────┐
-│   React Client  │ <───────────────────> │  Express API     │ <────────────────> │  MongoDB    │
-│   (Vercel)      │     + Socket.IO       │  (Render)        │                    │  Atlas      │
-└─────────────────┘                       └──────────────────┘                    └─────────────┘
-        │                                          │
-        │  JWT Bearer header + httpOnly cookie     │
-        └──────────────────────────────────────────┘
+┌──────────────────────────────┐     HTTPS / same-origin /api      ┌─────────────────┐
+│ Next.js on Vercel            │ <────────────────────────────────> │ MongoDB Atlas   │
+│ • client-rendered React UI   │       Mongoose (cached connects)   │                 │
+│ • Express REST API adapter   │                                     │                 │
+│ • Vercel Cron endpoint       │                                     │                 │
+└──────────────────────────────┘                                     └─────────────────┘
 ```
 
-- **Frontend**: React 18 + Vite SPA, Context API for auth/theme/socket state, Axios instance with interceptors (and Blob downloads for authenticated PDF/CSV exports), Recharts for trend visualization, Socket.IO client with JWT handshake authentication for live alerts and ward updates.
-- **Backend**: Express REST API (`app.js` + `server.js`), layered as Routes → Validation → Controllers → Services → Models. JWT auth + RBAC middleware gates every protected route. Synchronous **Alert Engine** + **NEWS2-style EWS** services evaluate every vital write/update, and a background **Missed-Dose Scanner** checks active medication schedules every 5 minutes.
-- **Database**: MongoDB, 6 collections (`Users`, `Patients`, `Vitals`, `Alerts`, `Medications`, `DoseLogs`), referenced via `ObjectId` with cascading cleanup on patient deletion.
+- **Application host:** Next.js serves the public landing page and existing authenticated React workspace. The existing workspace is kept client-rendered (it uses React Router and browser storage) while the deployment moves to Next.js.
+- **API:** `pages/api/[...path].js` adapts the existing Express app to a same-origin Next.js serverless function. It keeps the current routes, validation, controllers, middleware, models, and services; each API invocation reuses a warm Mongoose connection where possible. No separate Render API is needed for the standard Vercel setup.
+- **Database:** MongoDB Atlas stores users, patients, vitals, alerts, medications, and dose logs.
+- **Updates:** Vercel functions cannot host a long-lived Socket.IO server, so the browser polls authenticated alerts every 20 seconds and refreshes the current dashboard/vitals/alerts view. The original Socket.IO server remains available for traditional long-running deployments.
+- **Scheduled medication checks:** `/api/cron/missed-doses` is protected by `CRON_SECRET` and configured in `vercel.json` to run every five minutes. Confirm your Vercel plan supports that schedule before relying on it clinically.
 
-## 2. Folder Structure
+## Key files
 
 ```
 VitalCare/
-├── .github/
-│   └── workflows/
-│       └── ci.yml                 # Automated backend/frontend tests + Vite build
+├── app/
+│   ├── layout.jsx                 # Next.js document, global styles, metadata
+│   ├── VitalCareShell.jsx          # Client-only bridge for existing React Router workspace
+│   └── [[...route]]/page.jsx      # Public catch-all page entry
+├── pages/api/[...path].js         # Express API adapter + cached MongoDB connection
+├── public/images/                 # Landing page carousel photos
 ├── backend/
-│   ├── config/
-│   │   ├── db.js                  # Mongoose connection
-│   │   └── env.js                 # Centralized env var validator
-│   ├── controllers/
-│   │   ├── authController.js
-│   │   ├── patientController.js
-│   │   ├── vitalController.js
-│   │   ├── medicationController.js
-│   │   ├── alertController.js
-│   │   ├── dashboardController.js
-│   │   └── reportController.js
-│   ├── middleware/
-│   │   ├── authMiddleware.js      # Verifies JWT (Bearer or cookie)
-│   │   ├── roleMiddleware.js      # RBAC guard (admin / nurse / student_nurse)
-│   │   ├── errorMiddleware.js     # Centralized error handler
-│   │   └── validateMiddleware.js  # Request validation (express-validator)
-│   ├── models/
-│   │   ├── User.js
-│   │   ├── Patient.js
-│   │   ├── Vital.js
-│   │   ├── Medication.js
-│   │   ├── DoseLog.js
-│   │   └── Alert.js
-│   ├── routes/
-│   │   ├── authRoutes.js
-│   │   ├── patientRoutes.js
-│   │   ├── vitalRoutes.js
-│   │   ├── medicationRoutes.js
-│   │   ├── alertRoutes.js
-│   │   ├── dashboardRoutes.js
-│   │   └── reportRoutes.js
-│   ├── scripts/
-│   │   └── seed.js                # Demo accounts + sample clinical records
-│   ├── services/
-│   │   ├── alertEngine.js         # Threshold logic + severity classification
-│   │   ├── ewsService.js          # Early Warning Score + clinical insight generator
-│   │   ├── missedDoseService.js   # Timezone-aware eMAR slot scheduler + overdue detector
-│   │   ├── patientStatusService.js# Syncs patient active/critical status with open alerts
-│   │   ├── emailService.js        # Nodemailer alerts & password reset emails
-│   │   ├── reportService.js       # PDFKit reports & formula-safe CSV exports
-│   │   └── socketService.js       # JWT-authenticated Socket.IO server & emitters
-│   ├── tests/
-│   │   ├── apiValidation.test.js
-│   │   ├── clinicalEngine.test.js
-│   │   └── servicesAndSecurity.test.js
-│   ├── utils/
-│   │   ├── generateToken.js
-│   │   └── apiResponse.js
-│   ├── .env.example
-│   ├── app.js                     # Express app factory (testable without opening ports)
-│   ├── server.js                  # HTTP + Socket.IO entrypoint & background interval
-│   └── package.json
-│
-├── frontend/
-│   ├── src/
-│   │   ├── components/
-│   │   │   ├── layout/ (AppLayout, Sidebar, Topbar, ProtectedRoute)
-│   │   │   ├── patients/ (PatientForm, PatientTable)
-│   │   │   ├── vitals/ (VitalForm, VitalTable, VitalTrendChart)
-│   │   │   ├── medications/ (MedicationForm, MedicationList)
-│   │   │   ├── alerts/ (AlertList)
-│   │   │   └── dashboard/ (StatCard, RecentList)
-│   │   ├── pages/
-│   │   │   ├── Landing.jsx
-│   │   │   ├── Login.jsx / Register.jsx / ForgotPassword.jsx / ResetPassword.jsx
-│   │   │   ├── Dashboard.jsx
-│   │   │   ├── Patients.jsx / PatientProfile.jsx
-│   │   │   ├── Vitals.jsx
-│   │   │   ├── Alerts.jsx
-│   │   │   ├── Reports.jsx
-│   │   │   └── NotFound.jsx
-│   │   ├── context/ (AuthContext.jsx, ThemeContext.jsx, SocketContext.jsx)
-│   │   ├── services/ (api.js, authService.js, patientService.js, vitalService.js, medicationService.js, alertService.js, dashboardService.js, reportService.js)
-│   │   ├── utils/ (formatDate.js, severityColors.js, utils.test.js)
-│   │   ├── App.jsx
-│   │   └── main.jsx
-│   ├── .env.example
-│   ├── tailwind.config.js
-│   ├── vite.config.js
-│   └── package.json
-│
-├── ARCHITECTURE.md
+│   ├── app.js                     # Express app factory and Vercel Cron endpoint
+│   ├── server.js                  # Optional long-running API + Socket.IO + local scheduler
+│   ├── routes/                    # Auth, patients, vitals, alerts, dashboard, reports, medications
+│   ├── controllers/               # Request handlers
+│   ├── services/                  # Alert/EWS, eMAR, reporting, mail, Socket.IO
+│   ├── models/                    # Mongoose schemas
+│   └── tests/                     # API validation, clinical engine, and security tests
+├── frontend/src/
+│   ├── App.jsx                    # Existing React Router route tree
+│   ├── pages/                     # Landing, auth, dashboard, patient, vitals, alerts, reports
+│   ├── components/                # Reusable clinical UI
+│   ├── context/                   # Auth, theme, and polling-based update context
+│   ├── services/                  # Axios REST service clients
+│   └── utils/                     # Formatting, severity helpers, unit tests
+├── package.json                   # Root Next.js scripts and shared dependencies
+├── vercel.json                    # Missed-dose scheduled function
+├── next.config.mjs
 ├── DEPLOYMENT.md
-├── README.md
-└── SECURITY.md
+└── .env.example
 ```
+
+See `DEPLOYMENT.md` for local setup, Vercel configuration, Atlas access, and operational checks.
